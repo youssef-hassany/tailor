@@ -22,11 +22,11 @@ Related: [PRODUCT.md](./PRODUCT.md) · [WORKFLOWS.md](./WORKFLOWS.md)
 | Rendering config | `cacheComponents: true`, `partialPrefetching: true` (`next.config.ts`) |
 | UI | React 19.3, TypeScript (strict), Tailwind CSS v4, shadcn (`base-nova` style) on `@base-ui/react`, `lucide-react` icons |
 | Database | PostgreSQL |
-| DB access | Raw SQL via `pg` (`Pool`, max 10 connections). **No ORM / query builder.** |
-| Migrations | Plain SQL files in `db/migrations/`, applied manually. **No migration runner, no tracking table.** |
+| DB access | **Drizzle ORM** (`drizzle-orm/node-postgres`) over one `pg` `Pool` (max 10). Schema in `db/schema/`. The existing auth queries still use raw SQL through `pool`. |
+| Migrations | **drizzle-kit**: generated SQL in `db/migrations/`, tracked in `drizzle.__drizzle_migrations`. |
 | Auth | Hand-rolled: scrypt passwords, DB-backed sessions, OAuth 2.0 (Google, GitHub OAuth App) |
-| Validation | Hand-written checks. **No schema library.** |
-| Tests | **None.** |
+| Validation | **Zod** installed (first use in Phase 1). Auth forms still use hand-written checks. |
+| Tests | **Vitest** (node environment), `*.test.ts` next to the code. |
 | Background jobs | **None.** |
 | AI | **None in code.** The target provider is **Gemini**; `GEMINI_API_KEY` is set but unused. |
 
@@ -42,6 +42,7 @@ app/
     layout.tsx               Centered auth layout with logo
     login/page.tsx, signup/page.tsx
   (app)/
+    loading.tsx              Suspense boundary for every authenticated page
     dashboard/page.tsx       Authenticated placeholder
   api/auth/[provider]/
     route.ts                 GET → start OAuth (google | github)
@@ -51,13 +52,17 @@ components/
   landing/                   navbar, mobile-nav, hero, hero-preview (static mock data), logo, ai-highlight
   ui/                        shadcn primitives: button, input, label, sheet
 lib/
-  db.ts                      Shared pg Pool
+  db.ts                      Shared pg Pool (`pool`) + Drizzle client (`db`)
+  authz.ts                   requireUser(), GROUP_ROLES, hasRole()
   session.ts                 createSession, deleteSession, getCurrentUser
   oauth.ts                   Provider config, code exchange, profile fetch, account linking
   password.ts                hashPassword / verifyPassword (scrypt)
   site-config.ts             Marketing copy and nav links
   utils.ts                   cn() helper
-db/migrations/               001_create_users_table.sql, 002_auth.sql
+db/schema/                   Drizzle table definitions (auth.ts; index.ts re-exports)
+db/migrations/               drizzle-kit migrations + meta/ snapshots
+drizzle.config.ts            drizzle-kit config (loads .env like Next.js)
+vitest.config.mts            Vitest config
 docs/                        Product, architecture, workflow docs + architecture diagrams PDF
 proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /dashboard/*
 ```
@@ -66,7 +71,9 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /da
 
 | Module | Responsibility |
 |---|---|
-| `lib/db.ts` | Single shared connection pool. All SQL goes through it. |
+| `lib/db.ts` | One shared connection pool. `db` (Drizzle, typed with `db/schema`) for new code; `pool` for the legacy raw-SQL auth queries. |
+| `lib/authz.ts` | `requireUser()` (current user or redirect to `/login`) and the group role order `USER < ADMIN < OWNER` with `hasRole()`. `requireMembership()` comes with the memberships table in Phase 1. |
+| `db/schema/` | Source of truth for table definitions; `npm run db:generate` turns changes into migrations. |
 | `lib/password.ts` | scrypt (N=2¹⁷, r=8, p=1, 64-byte key, 16-byte salt), stored as `salt:hash` hex; constant-time compare. |
 | `lib/session.ts` | Issues a random 32-byte token; stores only its SHA-256 in `sessions`; httpOnly, `SameSite=Lax` cookie `session`, 30-day expiry. `getCurrentUser()` is wrapped in React `cache()` (one query per request). |
 | `lib/oauth.ts` | Builds authorize URLs, exchanges codes, fetches profiles, and `findOrCreateOAuthUser` (transactional account linking). |
@@ -77,7 +84,9 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /da
 
 ### Current database schema
 
-Matches `db/migrations/` and the live database.
+Defined in `db/schema/auth.ts` and created by `db/migrations/`. `0000_baseline` reproduces the
+original hand-written schema and is idempotent, so it can be recorded on a database that already
+has these tables. `0001_users_timestamptz` converts the `users` timestamps.
 
 ```mermaid
 erDiagram
@@ -89,8 +98,8 @@ erDiagram
         varchar email UK "lower-cased, max 100"
         varchar password_hash "nullable (OAuth-only users)"
         boolean email_verified
-        timestamp created_at "no time zone"
-        timestamp updated_at "no time zone, not auto-maintained"
+        timestamptz created_at
+        timestamptz updated_at "set on update by Drizzle"
     }
     SESSIONS {
         text id PK "sha256(cookie token)"
@@ -139,9 +148,11 @@ erDiagram
 | Production build | `npm run build` |
 | Start built app | `npm run start` |
 | Lint | `npm run lint` |
-| Type-check | `npx tsc --noEmit` |
-| Tests | *No test runner configured yet.* |
-| Migrate | *No runner yet.* Apply new files in order: `psql "$DATABASE_URL" -f db/migrations/NNN_name.sql` |
+| Type-check | `npm run typecheck` |
+| Tests | `npm test` (watch: `npm run test:watch`) |
+| Create a migration | Edit `db/schema/`, then `npm run db:generate -- --name <change>` |
+| Apply migrations | `npm run db:migrate` (uses `DATABASE_URL`) |
+| Browse the DB | `npm run db:studio` |
 
 ---
 
@@ -447,15 +458,11 @@ Automated status changes keep an audit trail and can be overridden manually.
 | 3 | GitHub is used only as an **OAuth App for login**. The target requires a **GitHub App** installed per group — different credentials and flow. |
 | 4 | No Gemini client or AI service code (`GEMINI_API_KEY` is set but unused). |
 | 5 | No background job / queue infrastructure. |
-| 6 | No module boundaries; SQL is inline in `lib/` and server actions. |
-| 7 | No authorization layer (group membership / role checks). |
-| 8 | No schema validation library (required for Gemini output and API input). |
-| 9 | No migration runner or tracking table. |
-| 10 | `users.created_at` / `updated_at` are `TIMESTAMP` without time zone; newer tables use `TIMESTAMPTZ`. `updated_at` is not maintained automatically. |
-| 11 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
-| 12 | Expired sessions are never cleaned up. |
-| 13 | `app/(app)/dashboard/page.tsx` reads cookies without a `<Suspense>` boundary; with `cacheComponents` this is expected to trigger Next's "Uncached data was accessed outside of `<Suspense>`" error (not yet verified with `next build`). |
-| 14 | Landing nav links `#features` and `#how-it-works` have no matching sections. |
+| 6 | No module boundaries yet; legacy auth SQL is inline in `lib/` and server actions (raw `pool`, not Drizzle). |
+| 7 | Authorization covers "signed in" (`requireUser`) and role ordering (`hasRole`) only; group membership checks need the Phase 1 tables. |
+| 8 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
+| 9 | Expired sessions are never cleaned up. |
+| 10 | Landing nav links `#features` and `#how-it-works` have no matching sections. |
 
 ### Gaps inside the target design (need owner input)
 

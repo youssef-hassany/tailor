@@ -1,7 +1,8 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { db } from "@/lib/db";
+import { DatabaseError } from "pg";
+import { pool } from "@/lib/db";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { createSession, deleteSession } from "@/lib/session";
 
@@ -29,13 +30,13 @@ export async function signup(
   const passwordHash = await hashPassword(password);
 
   try {
-    const { rows } = await db.query(
+    const { rows } = await pool.query(
       "INSERT INTO users (username, email, password_hash) VALUES ($1, $2, $3) RETURNING id",
       [username, email, passwordHash],
     );
     await createSession(rows[0].id);
-  } catch (e: any) {
-    if (e.code === "23505")
+  } catch (e) {
+    if (e instanceof DatabaseError && e.code === "23505")
       return { error: "Username or email is already taken." };
     throw e;
   }
@@ -51,7 +52,7 @@ export async function login(
     .toLowerCase();
   const password = String(formData.get("password") ?? "");
 
-  const { rows } = await db.query(
+  const { rows } = await pool.query(
     "SELECT id, password_hash FROM users WHERE email = $1",
     [email],
   );

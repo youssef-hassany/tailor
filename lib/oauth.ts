@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { db } from "@/lib/db";
+import { pool } from "@/lib/db";
 
 export type Provider = "google" | "github";
 export const isProvider = (p: string): p is Provider =>
@@ -108,7 +108,7 @@ export async function findOrCreateOAuthUser(
   provider: Provider,
   profile: Profile,
 ) {
-  const linked = await db.query(
+  const linked = await pool.query(
     "SELECT user_id FROM oauth_accounts WHERE provider = $1 AND provider_user_id = $2",
     [provider, profile.id],
   );
@@ -119,7 +119,7 @@ export async function findOrCreateOAuthUser(
     throw new Error("No verified email");
   const email = profile.email.toLowerCase();
 
-  const client = await db.connect();
+  const client = await pool.connect();
   try {
     await client.query("BEGIN");
 

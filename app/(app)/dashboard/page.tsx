@@ -1,12 +1,9 @@
-// app/dashboard/page.tsx
-import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/session";
+import { requireUser } from "@/lib/authz";
 import { Button } from "@/components/ui/button";
 import { logout } from "@/app/(auth)/actions";
 
 export default async function Dashboard() {
-  const user = await getCurrentUser();
-  if (!user) redirect("/login");
+  const user = await requireUser();
 
   return (
     <form action={logout}>
