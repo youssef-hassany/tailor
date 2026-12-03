@@ -75,9 +75,15 @@ Any failure redirects to `/login?error=oauth`. The access token is discarded aft
 
 ### ✅ Session check and logout
 
-- `proxy.ts` redirects `/dashboard/*` and `/settings/*` to `/login` if the `session` cookie is **absent**.
+- `proxy.ts` routes by the **presence** of the `session` cookie: signed-in visitors to `/` go to
+  `/dashboard`; signed-out visitors see the landing page at `/`, and are sent from `/dashboard/*`
+  and `/settings/*` to `/login`.
 - Pages call `getCurrentUser()`: SHA-256 of the cookie → `sessions` row with `expires_at > now()`
   joined to `users`. `null` → redirect to `/login`.
+- **Stale cookie** (present but no valid session, e.g. the session was deleted): `requireUser()`
+  redirects to `/api/session/expired`, which deletes the cookie and continues to `/login`. Without
+  this, the proxy would keep sending `/` to `/dashboard`. The route redirects a valid session to
+  `/dashboard` and never deletes it.
 - `logout` deletes the `sessions` row and the cookie, then redirects to `/login`.
 
 ---

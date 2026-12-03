@@ -49,6 +49,7 @@ app/
   api/auth/[provider]/
     route.ts                 GET → start OAuth (google | github)
     callback/route.ts        GET → finish OAuth, create session
+  api/session/expired/route.ts  GET → delete a stale session cookie, go to /login
 components/
   app/                       user-avatar (image or initials), user-menu, profile-form
   auth/                      login-form, signup-form (client, useActionState), oauth-buttons
@@ -68,7 +69,7 @@ db/migrations/               drizzle-kit migrations + meta/ snapshots
 drizzle.config.ts            drizzle-kit config (loads .env like Next.js)
 vitest.config.mts            Vitest config
 docs/                        Product, architecture, workflow docs + architecture diagrams PDF
-proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /dashboard/*
+proxy.ts                     Next 16 "proxy" (formerly middleware): routing by sign-in state
 ```
 
 ### Module responsibilities (current)
@@ -76,7 +77,7 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /da
 | Module | Responsibility |
 |---|---|
 | `lib/db.ts` | One shared connection pool. `db` (Drizzle, typed with `db/schema`) for new code; `pool` for the legacy raw-SQL auth queries. |
-| `lib/authz.ts` | `requireUser()` (current user or redirect to `/login`) and the group role order `USER < ADMIN < OWNER` with `hasRole()`. `requireMembership()` comes with the memberships table in Phase 1. |
+| `lib/authz.ts` | `requireUser()` (current user; otherwise redirect to `/login`, or to `/api/session/expired` when a stale cookie is present) and the group role order `USER < ADMIN < OWNER` with `hasRole()`. `requireMembership()` comes with the memberships table in Phase 1. |
 | `db/schema/` | Source of truth for table definitions; `npm run db:generate` turns changes into migrations. |
 | `lib/password.ts` | scrypt (N=2¹⁷, r=8, p=1, 64-byte key, 16-byte salt), stored as `salt:hash` hex; constant-time compare. |
 | `lib/session.ts` | Issues a random 32-byte token; stores only its SHA-256 in `sessions`; httpOnly, `SameSite=Lax` cookie `session`, 30-day expiry. `getCurrentUser()` is wrapped in React `cache()` (one query per request). |
@@ -86,7 +87,7 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /da
 | `app/(app)/settings/profile/actions.ts` | `updateProfile`: `requireUser`, Zod validation, Drizzle update, `refresh()`. The first code that writes through Drizzle. |
 | `components/app/user-avatar.tsx` | Avatar with initials fallback. Images are user-supplied URLs, so they use `next/image` with `unoptimized` and `referrerPolicy="no-referrer"`: the browser loads them directly and the server never fetches them. |
 | `app/api/auth/[provider]/*` | OAuth start (sets `oauth_state` cookie, 10 min) and callback (verifies state). |
-| `proxy.ts` | Redirects `/dashboard/*` and `/settings/*` to `/login` if **no** `session` cookie. Presence check only; real validation happens in `getCurrentUser()`. |
+| `proxy.ts` | Routing by sign-in state: `/` → `/dashboard` when a `session` cookie exists (otherwise the landing page); `/dashboard/*` and `/settings/*` → `/login` when it doesn't. Presence check only; real validation happens in `getCurrentUser()`. |
 | `components/landing/*` | Marketing UI. `hero-preview.tsx` is a static mock, not real data. |
 
 ### Current database schema

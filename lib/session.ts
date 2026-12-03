@@ -2,8 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { pool } from "@/lib/db";
-
-const COOKIE = "session";
+import { SESSION_COOKIE as COOKIE } from "@/lib/session-cookie";
 const DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
