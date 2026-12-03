@@ -97,8 +97,8 @@ stateDiagram-v2
 ```
 
 The suggested statuses come from the design. Exact allowed transitions, and whether `BLOCKED` /
-`CANCELLED` exist, are *(open decision)*. The PDF's status policy says "Completed" (assumed to be
-`DONE`) and "Needs attention" (status or flag: *open decision*). Set `startedAt` / `completedAt` on
+`CANCELLED` exist, are *(open decision)*. The PDF's "Completed" is `DONE`; "Needs attention"
+is the `needsAttention` flag, not a status. Set `startedAt` / `completedAt` on
 entering `IN_PROGRESS` / `DONE`. A manual status change always wins over automation.
 
 ### 📋 Manual task creation
@@ -107,7 +107,8 @@ entering `IN_PROGRESS` / `DONE`. A manual status change always wins over automat
    description, priority, and deadline (plus optional difficulty and estimated hours).
 2. Validate input; if an assignee is given, verify they are a member of the same group.
 3. Save the `Task` in the group's workspace with `source = MANUAL` and
-   `createdByMembership` = the caller's membership.
+   `createdByMembership` = the caller's membership. Allocate the next per-group `number` in the
+   same transaction (this applies to every task source).
 
 ### 📋 AI task generation
 
@@ -123,7 +124,7 @@ entering `IN_PROGRESS` / `DONE`. A manual status change always wins over automat
 ### 📋 Assignment recommendation
 
 1. Input: the task details (required skills, difficulty) and the group's memberships.
-   *(Where required skills are stored: open decision — no task ↔ skill entity in the model.)*
+   Required skills come from `TaskSkill` (`skillId`, `minLevel`).
 2. Signals: required skills vs. `GroupMemberSkill.level`, difficulty vs. experience
    (`qualificationScore`), current workload and availability, relevant work history where the data is
    reliable. Raw commit counts are not a measure of ability.
@@ -199,8 +200,8 @@ sequenceDiagram
 
 1. Explicit `TaskIssueLink` / `TaskPullRequestLink`.
 2. A recognized task identifier (e.g. `TKT-123`) in the branch name, commit message, or PR
-   title/body. Validate it belongs to the same group before linking. *(Identifier field and format:
-   open decision.)*
+   title/body. The identifier is `{Group.key}-{Task.number}`; look it up only
+   within the group that owns the repository.
 
 **Suggested status policy** (from the PDF; groups can configure):
 
@@ -209,8 +210,8 @@ sequenceDiagram
 | First linked development activity | → In Progress |
 | PR opened | → In Review |
 | Changes requested | → In Progress |
-| PR merged | → Completed (if configured) |
-| PR closed unmerged | → Needs attention; never auto-complete |
+| PR merged | → `DONE` (if configured) |
+| PR closed unmerged | Set `needsAttention = true`; never auto-complete |
 
 Manual overrides and sync-ownership rules take precedence. A merged PR does not necessarily
 complete a task that spans several PRs or repositories.
