@@ -52,10 +52,10 @@ People join through an invite link, or by joining a public group.
 | Accounts | Sign in with Google | ✅ |
 | Accounts | Sign in with GitHub (OAuth login only — not the repository integration) | ✅ |
 | Accounts | Email verification for password accounts | 📋 (not specified) |
-| Accounts | Profile: nickname, profile image URL (pre-filled from Google/GitHub) | ✅ |
-| App shell | Header with user menu (avatar, name, log out) and a welcome dashboard | 🚧 dashboard is a placeholder until groups exist |
-| Groups | Create groups (private or not), invite members, manage roles | 📋 |
-| Skills | Per-group member skill profiles with levels, from a shared skill catalog | 📋 |
+| Accounts | Profile: nickname and profile photo upload (compressed, stored in Cloudflare R2; Google/GitHub picture used until you upload one) | ✅ |
+| App shell | Header with user menu (avatar, name, log out); dashboard lists your groups | ✅ |
+| Groups | Create groups (private or public), browse and join public groups, invite links (7 days, revocable), roles, qualification scores, remove/leave, settings, delete | ✅ |
+| Skills | Per-group member skills with levels 1–5, from a shared catalog anyone can add to; edited by the member and the group's owners | ✅ |
 | Tasks | Manual task creation, editing, status workflow, assignment | 📋 |
 | AI | Generate task proposals from a goal with Gemini, with review/approval | 📋 |
 | AI | Ranked, explained assignee recommendations, confirmed by an admin | 📋 |
@@ -88,8 +88,8 @@ People join through an invite link, or by joining a public group.
 - **Priority vs. difficulty:** independent. Priority = business importance; difficulty = technical
   effort. A task can be high-priority and easy, or hard and low-priority.
 - **Assignee:** must be a member of the task's group.
-- **Task identifier:** `{group key}-{number}`, e.g. `TKT-123`. The number is a per-group sequence.
-  Usable in branch names, commit messages, and PR titles so GitHub activity can be matched to tasks.
+- **Task identifier:** a per-group number, shown as `#123`. GitHub activity is matched to tasks
+  through explicit issue and pull-request links.
 - **Status naming:** "Completed" in the architecture diagram means `DONE`. "Needs attention" is a
   flag on the task, not a status, so a task can be flagged in any status.
 - **Required skills:** each task can list the skills it needs, with a minimum level. AI may suggest
@@ -97,11 +97,10 @@ People join through an invite link, or by joining a public group.
 
 ## Open product decisions
 
-Settled decisions are recorded as D1–D15 in [ARCHITECTURE.md](./ARCHITECTURE.md#owner-decisions-2026-12-03)
+Settled decisions are recorded as D1–D25 in [ARCHITECTURE.md](./ARCHITECTURE.md#owner-decisions-2026-12-03)
 (joining by invite link, group privacy, owners, task permissions, scales, statuses, leaving a group,
-group keys, profile images). Still unresolved:
+profile images, invites, group deletion). Still unresolved:
 
 1. Whether comments, notifications, and email verification belong to the first milestone.
-2. Where uploaded files (e.g. profile images) would be stored, if uploads are added later.
-3. Delivery order after the core domain: GitHub sync first (architecture order) or AI first
+2. Delivery order after the core domain: GitHub sync first (architecture order) or AI first
    (landing-page promise).

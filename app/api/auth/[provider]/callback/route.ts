@@ -6,6 +6,7 @@ import {
   getProfile,
   isProvider,
 } from "@/lib/oauth";
+import { safeNext } from "@/lib/safe-next";
 import { createSession } from "@/lib/session";
 
 export async function GET(
@@ -24,7 +25,9 @@ export async function GET(
 
   const store = await cookies();
   const savedState = store.get("oauth_state")?.value;
+  const next = safeNext(store.get("oauth_next")?.value);
   store.delete("oauth_state");
+  store.delete("oauth_next");
 
   if (!code || !state || !savedState || state !== savedState) return fail();
 
@@ -37,5 +40,5 @@ export async function GET(
     return fail();
   }
 
-  return NextResponse.redirect(`${process.env.APP_URL}/dashboard`);
+  return NextResponse.redirect(`${process.env.APP_URL}${next}`);
 }

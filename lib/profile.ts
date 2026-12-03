@@ -11,8 +11,9 @@ const nickname = z
   .max(NICKNAME_MAX, `Nickname must be at most ${NICKNAME_MAX} characters.`)
   .transform(blankToNull);
 
-// https only: blocks javascript:/data: URLs and mixed content. The browser
-// loads the image directly; the server never fetches it.
+// Provider pictures (Google/GitHub) are stored as URLs. https only: blocks
+// javascript:/data: URLs and mixed content. Uploaded pictures go through
+// lib/avatar.ts and R2 instead.
 const profileImage = z
   .string()
   .trim()
@@ -24,16 +25,16 @@ const profileImage = z
       .nullable(),
   );
 
-// Profile settings form. Empty fields clear the value.
-export const profileSchema = z.object({ nickname, profileImage });
-export type ProfileInput = z.infer<typeof profileSchema>;
+// Text fields of the profile settings form. An empty nickname clears it.
+// The picture is a file upload, handled separately.
+export const profileSchema = z.object({ nickname });
 
 // Profile data from Google/GitHub at sign-up. Each field is checked on its
 // own, and anything invalid is dropped instead of failing the sign-in.
 export function profileFromProvider(raw: {
   name?: string | null;
   imageUrl?: string | null;
-}): ProfileInput {
+}): { nickname: string | null; profileImage: string | null } {
   const n = nickname.safeParse((raw.name ?? "").slice(0, NICKNAME_MAX));
   const i = profileImage.safeParse(raw.imageUrl ?? "");
   return {

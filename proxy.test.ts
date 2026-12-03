@@ -21,14 +21,21 @@ describe("proxy routing", () => {
     expect(redirectTarget(proxy(request("/", false)))).toBeNull();
   });
 
-  it.each(["/dashboard", "/settings/profile"])(
-    "sends signed-out visitors from %s to /login",
-    (path) => {
-      expect(redirectTarget(proxy(request(path, false)))).toBe(
-        "http://localhost:3000/login",
-      );
-    },
-  );
+  it("sends signed-out visitors from /dashboard to plain /login", () => {
+    expect(redirectTarget(proxy(request("/dashboard", false)))).toBe(
+      "http://localhost:3000/login",
+    );
+  });
+
+  it.each([
+    ["/settings/profile", "%2Fsettings%2Fprofile"],
+    ["/invite/abc123", "%2Finvite%2Fabc123"],
+    ["/groups/g1/members?x=1", "%2Fgroups%2Fg1%2Fmembers%3Fx%3D1"],
+  ])("sends signed-out visitors from %s to /login with next", (path, next) => {
+    expect(redirectTarget(proxy(request(path, false)))).toBe(
+      `http://localhost:3000/login?next=${next}`,
+    );
+  });
 
   it.each(["/dashboard", "/settings/profile"])(
     "lets signed-in visitors through to %s",

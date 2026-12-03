@@ -11,7 +11,8 @@ Tailor is a group-based task platform: manual, AI-generated, and GitHub-imported
 - Architecture (current vs. intended, schema, open decisions): `docs/ARCHITECTURE.md`
 - Flows (auth, tasks, AI, GitHub import, webhooks): `docs/WORKFLOWS.md`
 
-**Current state:** the landing page, authentication, and user profiles exist. Everything else in the docs is
+**Current state:** the landing page, authentication, user profiles, groups (memberships,
+invites, roles), and member skills exist. Everything else in the docs is
 planned. Never assume a planned entity, table, or module exists; check the code.
 
 ## Commands
@@ -44,6 +45,9 @@ schema in `db/schema/`), Zod, Vitest.
 - **Auth:** call `requireUser()` from `lib/authz.ts` in server components and actions. `proxy.ts` only
   checks that the cookie exists; it is not an authorization check.
 - **Validation:** validate all external input (forms, API bodies, Gemini output) with Zod.
+- **Uploads:** files go to Cloudflare R2 through `lib/storage.ts` (server-only). Never trust the
+  browser's compression: re-process images on the server (`lib/avatar.ts`), never accept SVG, and
+  give every upload a new key. Delete only objects whose key belongs to the acting user.
 - **Tests:** put `*.test.ts` next to the code; cover business rules (permissions, status transitions,
   idempotency) in pure functions where possible. Tests that need Postgres are named `*.db.test.ts`,
   skip unless `TEST_DATABASE_URL` is set, and only touch rows they create. Never point

@@ -17,7 +17,8 @@ yet decided.
    password 8–128 chars.
 2. Hash the password with scrypt (`lib/password.ts`).
 3. `INSERT INTO users`. A unique violation (`23505`) → "Username or email is already taken."
-4. `createSession(userId)` → redirect to `/dashboard`.
+4. `createSession(userId)` → redirect to `safeNext(next)`: the page the visitor came from (e.g. an
+   invite link), else `/dashboard`.
 
 The account is created with `email_verified = false`; there is no verification step yet.
 
@@ -28,7 +29,7 @@ The account is created with `email_verified = false`; there is no verification s
 1. Look up the user by lower-cased email.
 2. If no user or no password hash (OAuth-only account): hash anyway (timing equalization) and return
    the generic "Invalid email or password."
-3. Verify scrypt hash (constant-time). On success, `createSession` → `/dashboard`.
+3. Verify scrypt hash (constant-time). On success, `createSession` → `safeNext(next)` (else `/dashboard`).
 
 ### ✅ OAuth login (Google / GitHub)
 
@@ -46,7 +47,7 @@ sequenceDiagram
     T->>P: Exchange code for access token
     T->>P: Fetch profile (+ /user/emails for GitHub)
     T->>T: findOrCreateOAuthUser (transaction)
-    T->>B: Set session cookie, redirect /dashboard
+    T->>B: Set session cookie, redirect to oauth_next (else /dashboard)
 ```
 
 Account linking inside `findOrCreateOAuthUser`:
@@ -66,18 +67,46 @@ Any failure redirects to `/login?error=oauth`. The access token is discarded aft
 
 `/settings/profile` → `updateProfile` in `app/(app)/settings/profile/actions.ts`
 
-1. `requireUser()`.
-2. Validate with `profileSchema`: nickname trimmed, ≤ 50 chars; image URL must be `https`,
-   ≤ 2048 chars. Empty fields clear the value (the app then shows the username / initials).
-3. Errors are shown under each field; nothing is saved.
-4. Otherwise update `users` through Drizzle (`updated_at` is set automatically) and `refresh()`
-   so the header shows the new name and picture.
+**In the browser** (`components/app/profile-form.tsx`, `lib/image-client.ts`):
+
+1. The user picks a photo. It is downscaled to ≤ 1024 px and re-encoded as WebP (JPEG fallback),
+   then swapped into the form's file input, and shown as a preview. A file still over 4 MB is
+   refused before upload.
+2. "Remove" clears the preview and sends `removeAvatar=1`.
+
+**On the server** (`updateProfile`):
+
+1. `requireUser()`; validate the nickname with `profileSchema` (trimmed, ≤ 50 chars, empty =
+   use the username).
+2. If a file was sent: `processAvatar` (size, format allow-list, pixel cap, orient, crop to
+   512×512, WebP, metadata removed) → `putObject` to R2 at `avatars/{userId}/{uuid}.webp`.
+   Errors are shown under the photo and nothing is saved.
+3. Update `users` through Drizzle: `profile_image` = the new public URL, `null` if removed, or
+   unchanged. If the update fails, the new object is deleted.
+4. If the previous picture was this user's own R2 upload and it changed, delete that object.
+   Google/GitHub picture URLs are never deleted.
+5. `refresh()` so the header shows the new name and picture.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant S as Server action
+    participant R as R2
+    participant D as Database
+    B->>B: Downscale to ≤1024px WebP, preview
+    B->>S: POST form (nickname, avatar file)
+    S->>S: Validate + sharp → 512×512 WebP, no metadata
+    S->>R: PUT avatars/{userId}/{uuid}.webp
+    S->>D: UPDATE users SET profile_image = public URL
+    S->>R: DELETE previous own avatar
+    S-->>B: Saved, refresh()
+```
 
 ### ✅ Session check and logout
 
 - `proxy.ts` routes by the **presence** of the `session` cookie: signed-in visitors to `/` go to
-  `/dashboard`; signed-out visitors see the landing page at `/`, and are sent from `/dashboard/*`
-  and `/settings/*` to `/login`.
+  `/dashboard`; signed-out visitors see the landing page at `/`, and are sent from `/dashboard/*`,
+  `/settings/*`, `/groups/*` and `/invite/*` to `/login?next=<that page>`.
 - Pages call `getCurrentUser()`: SHA-256 of the cookie → `sessions` row with `expires_at > now()`
   joined to `users`. `null` → redirect to `/login`.
 - **Stale cookie** (present but no valid session, e.g. the session was deleted): `requireUser()`
@@ -88,22 +117,42 @@ Any failure redirects to `/login?error=oauth`. The access token is discarded aft
 
 ---
 
+### ✅ Groups and memberships
+
+1. **Create** (`/groups/new`, any signed-in user, D19): name, optional description, private or
+   public. The creator becomes `OWNER`.
+2. **Join by invite link** (D6, D16): an `ADMIN`/`OWNER` creates a link on the Members tab. The token
+   is shown once (only its SHA-256 is stored), lasts 7 days, works any number of times, and can be
+   revoked. Opening `/invite/{token}` signed out goes to `/login?next=/invite/{token}` and back.
+   The page shows the group; joining needs a click on **Join** (link previews never join).
+3. **Join a public group** (D7) from `/groups/browse`. Private groups never appear there and can't be
+   joined by id.
+4. New and returning members join as `USER`. Rejoining reactivates the old membership (role reset
+   to `USER`, qualification score kept).
+5. **Manage members** (Members tab): admins/owners change roles, set a qualification score (0–100,
+   visible to admins only) and remove members; permissions as in ARCHITECTURE "Authentication and
+   authorization rules". A group always keeps at least one `OWNER` (D8): the last owner can't
+   leave or be demoted, even under concurrent requests (the group row is locked).
+6. **Leave / remove** (D13, D20): after confirmation, the membership is deactivated (`left_at`),
+   not deleted. 📋 Unassigning the member's tasks comes with tasks (step 4).
+7. **Settings** (admins/owners): name, description, visibility. **Delete** (D17): owners only,
+   after typing the group's name; cascades memberships and invites.
+8. Every group page calls `requireMembership`; non-members get "not found". Every write goes through
+   `lib/groups/service.ts`, which re-checks membership and role in its transaction.
+
+### ✅ Member skills
+
+1. On the Members tab, each member's skills show as labels ("React 4"), visible to every member.
+2. **Who edits (D22):** the member themself ("Add your skills"), and the group's owners for anyone
+   ("Edit skills"). Admins can't edit other people's skills.
+3. Adding: type a skill (suggestions from the catalog) and pick a level 1–5 (D23). A name that
+   matches a catalog skill ignoring case reuses it; a new name is added to the catalog (D21).
+   Adding a skill the member already has changes its level.
+4. Limits (D24): 30 skills per member per group, names up to 40 characters.
+5. Skills belong to the membership: separate per group, hidden while the member is away and back
+   when they rejoin (D25), deleted with the group.
+
 ## Planned
-
-### 📋 Group and membership management
-
-1. An authenticated user creates a group (`name`, `description`, `isPrivate`) and becomes its
-   `OWNER`.
-2. Members join through an **invite link** (an expiring token created by an `ADMIN`/`OWNER`), or
-   by joining a **public** group (`isPrivate = false`) from the browse list. They receive a
-   `GroupMembership` with a role (`OWNER` / `ADMIN` / `USER`, new members start as `USER`) and an
-   optional `qualificationScore` (0–100, set by admins).
-3. Members maintain per-group skills: pick a `Skill` from the global catalog and set a `level`
-   1–5 (`GroupMemberSkill`).
-4. Every group-scoped action first resolves the caller's membership and checks the role.
-5. A group always keeps at least one `OWNER`; the last owner cannot leave or be demoted.
-6. **Leaving:** the membership is deactivated, not deleted. The member's assigned tasks are
-   unassigned, and those in `ASSIGNED` go back to `TODO`.
 
 ### 📋 Task lifecycle
 
@@ -225,12 +274,8 @@ sequenceDiagram
     J->>DB: Set WebhookEvent status and processedAt
 ```
 
-**Resolving the task** (in priority order):
-
-1. Explicit `TaskIssueLink` / `TaskPullRequestLink`.
-2. A recognized task identifier (e.g. `TKT-123`) in the branch name, commit message, or PR
-   title/body. The identifier is `{Group.key}-{Task.number}`; look it up only
-   within the group that owns the repository.
+**Resolving the task:** only through an explicit `TaskIssueLink` / `TaskPullRequestLink`. Task
+IDs written in branch names or commit messages are not parsed (D14: there is no group key).
 
 **Suggested status policy** (from the PDF; groups can configure):
 

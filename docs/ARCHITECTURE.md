@@ -27,6 +27,8 @@ Related: [PRODUCT.md](./PRODUCT.md) · [WORKFLOWS.md](./WORKFLOWS.md)
 | Auth | Hand-rolled: scrypt passwords, DB-backed sessions, OAuth 2.0 (Google, GitHub OAuth App) |
 | Validation | **Zod** installed (first use in Phase 1). Auth forms still use hand-written checks. |
 | Tests | **Vitest** (node environment), `*.test.ts` next to the code. |
+| File storage | **Cloudflare R2** via `@aws-sdk/client-s3` (`lib/storage.ts`); public objects served from `R2_PUBLIC_URL`. |
+| Image processing | **sharp** on the server (`lib/avatar.ts`); canvas downscaling in the browser (`lib/image-client.ts`). |
 | Background jobs | **None.** |
 | AI | **None in code.** The target provider is **Gemini**; `GEMINI_API_KEY` is set but unused. |
 
@@ -44,27 +46,44 @@ app/
   (app)/
     layout.tsx               App shell: header with logo + user menu (in its own <Suspense>)
     loading.tsx              Suspense boundary for every authenticated page
-    dashboard/page.tsx       Welcome page (placeholder until groups exist)
+    dashboard/page.tsx       Your groups (cards with role, visibility, member count)
     settings/profile/        Profile settings page + updateProfile server action
+    groups/actions.ts        Server actions for groups, members, invites (thin; call lib/groups/service)
+    groups/skill-actions.ts  Server actions for member skills (call lib/skills/service)
+    groups/new/, browse/     Create a group; browse and join public groups
+    groups/[groupId]/        layout (header + tabs), overview, members (+ invites), settings (+ delete)
+    invite/[token]/          Invite landing page with a Join button
+  not-found.tsx              404 page (also for groups you aren't a member of)
   api/auth/[provider]/
-    route.ts                 GET → start OAuth (google | github)
+    route.ts                 GET → start OAuth (google | github); keeps ?next= in a cookie
     callback/route.ts        GET → finish OAuth, create session
   api/session/expired/route.ts  GET → delete a stale session cookie, go to /login
 components/
-  app/                       user-avatar (image or initials), user-menu, profile-form
-  auth/                      login-form, signup-form (client, useActionState), oauth-buttons
+  app/                       user-avatar (image or initials), user-menu, profile-form, confirm-action
+  auth/                      login-form, signup-form, oauth-buttons, auth-form-with-next (?next=)
+  groups/                    group-form, group-badges, group-tabs, member-controls, invite-panel, join forms
+  skills/                    skill-chips, skills-editor (dialog: add, change level, remove)
   landing/                   navbar, mobile-nav, hero, hero-preview (static mock data), logo, ai-highlight
-  ui/                        shadcn primitives: button, input, label, sheet
+  ui/                        shadcn primitives: button, input, label, sheet, alert-dialog, badge, dialog
 lib/
   db.ts                      Shared pg Pool (`pool`) + Drizzle client (`db`)
-  authz.ts                   requireUser(), GROUP_ROLES, hasRole()
+  authz.ts                   requireUser(), requireMembership(); re-exports GROUP_ROLES, hasRole()
+  groups/                    rules (pure permissions), schemas (Zod), service (transactional writes),
+                             queries (reads), invites (token helpers)
+  skills/                    rules (who edits, levels, limits), schemas, service, queries
+  safe-next.ts               safeNext(): only same-site paths for ?next= redirects
+  action-state.ts, format.ts Form action state type; relativeTime()
   session.ts                 createSession, deleteSession, getCurrentUser
   oauth.ts                   Provider config, code exchange, profile fetch, account linking
   password.ts                hashPassword / verifyPassword (scrypt)
   profile.ts                 Profile validation (Zod), provider-profile mapping, displayName, initials
+  avatar.ts                  Avatar validation + sharp processing (512×512 WebP, metadata stripped), keys
+  image-client.ts            Browser-side downscaling before upload
+  storage.ts                 Cloudflare R2 client: putObject, deleteObject, publicUrl, keyFromPublicUrl
+  upload-limits.ts           MAX_UPLOAD_BYTES (4 MB), shared by browser and server
   site-config.ts             Marketing copy and nav links
   utils.ts                   cn() helper
-db/schema/                   Drizzle table definitions (auth.ts; index.ts re-exports)
+db/schema/                   Drizzle table definitions (auth.ts, groups.ts, skills.ts; index.ts re-exports)
 db/migrations/               drizzle-kit migrations + meta/ snapshots
 drizzle.config.ts            drizzle-kit config (loads .env like Next.js)
 vitest.config.mts            Vitest config
@@ -77,29 +96,45 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): routing by s
 | Module | Responsibility |
 |---|---|
 | `lib/db.ts` | One shared connection pool. `db` (Drizzle, typed with `db/schema`) for new code; `pool` for the legacy raw-SQL auth queries. |
-| `lib/authz.ts` | `requireUser()` (current user; otherwise redirect to `/login`, or to `/api/session/expired` when a stale cookie is present) and the group role order `USER < ADMIN < OWNER` with `hasRole()`. `requireMembership()` comes with the memberships table in Phase 1. |
+| `lib/authz.ts` | `requireUser()` (current user; otherwise redirect to `/login`, or to `/api/session/expired` when a stale cookie is present). `requireMembership(groupId, minRole)`: the user and their group if they are an active member with at least `minRole`, otherwise `notFound()`, so private groups can't be told apart from missing ones. For pages; writes are re-checked in the service. |
+| `lib/groups/rules.ts` | Pure rules, unit-tested: role order `USER < ADMIN < OWNER` (`hasRole`), who may manage, delete, change roles, remove, leave; the last-owner rule (D8). |
+| `lib/groups/service.ts` | Every group write, each in a transaction that checks the actor's active membership. Membership changes lock the group row (`SELECT … FOR UPDATE`) so concurrent requests can't leave a group without an owner. Throws `GroupError` with a user-safe message; non-members get `NOT_FOUND`. |
+| `lib/groups/queries.ts` | Page reads: my groups, a group for a member (`cache`d per request), members, active invites, public groups, invite lookup. |
+| `lib/skills/service.ts` | Member skill writes in transactions: checks the actor (the member or an OWNER, D22), finds or creates the catalog skill ignoring case, adds or updates the level, and enforces the 30-skill limit while holding a lock on the membership row. |
+| `lib/safe-next.ts` | `safeNext()`: the `?next=` destination after sign-in, limited to paths on this site (no `//host`, `/\\host`, schemes or control characters); else `/dashboard`. |
 | `db/schema/` | Source of truth for table definitions; `npm run db:generate` turns changes into migrations. |
 | `lib/password.ts` | scrypt (N=2¹⁷, r=8, p=1, 64-byte key, 16-byte salt), stored as `salt:hash` hex; constant-time compare. |
 | `lib/session.ts` | Issues a random 32-byte token; stores only its SHA-256 in `sessions`; httpOnly, `SameSite=Lax` cookie `session`, 30-day expiry. `getCurrentUser()` is wrapped in React `cache()` (one query per request). |
 | `lib/oauth.ts` | Builds authorize URLs, exchanges codes, fetches profiles, and `findOrCreateOAuthUser` (transactional account linking). |
 | `app/(auth)/actions.ts` | Sign-up validation and insert, login with timing equalization, logout. |
-| `lib/profile.ts` | `profileSchema` (nickname ≤ 50 chars; image must be an `https` URL ≤ 2048 chars; blanks become `null`), `profileFromProvider` (maps Google/GitHub name and picture, dropping invalid values), `displayName` (nickname, else username), `initials`. |
-| `app/(app)/settings/profile/actions.ts` | `updateProfile`: `requireUser`, Zod validation, Drizzle update, `refresh()`. The first code that writes through Drizzle. |
-| `components/app/user-avatar.tsx` | Avatar with initials fallback. Images are user-supplied URLs, so they use `next/image` with `unoptimized` and `referrerPolicy="no-referrer"`: the browser loads them directly and the server never fetches them. |
-| `app/api/auth/[provider]/*` | OAuth start (sets `oauth_state` cookie, 10 min) and callback (verifies state). |
-| `proxy.ts` | Routing by sign-in state: `/` → `/dashboard` when a `session` cookie exists (otherwise the landing page); `/dashboard/*` and `/settings/*` → `/login` when it doesn't. Presence check only; real validation happens in `getCurrentUser()`. |
+| `lib/profile.ts` | `profileSchema` (nickname ≤ 50 chars; blank becomes `null`), `profileFromProvider` (maps the Google/GitHub name and picture URL, dropping invalid values such as non-`https` URLs), `displayName` (nickname, else username), `initials`. |
+| `lib/avatar.ts` | The trust boundary for uploads: rejects empty files and files over 4 MB before decoding, accepts only JPEG/PNG/WebP/GIF/AVIF/HEIF (never SVG), caps input at ~40 MP, applies EXIF orientation, crops to 512×512, re-encodes as WebP (quality 80), which drops all metadata. `avatarKey` = `avatars/{userId}/{uuid}.webp`. |
+| `lib/image-client.ts` | Browser-only optimization: downscales to ≤ 1024 px and re-encodes as WebP (JPEG fallback) before upload; converts formats the browser can decode but the server can't (e.g. HEIC on Safari). Not trusted. |
+| `lib/storage.ts` | R2 over the S3 API (lazy client, `region: "auto"`). Objects are written with `Cache-Control: public, max-age=31536000, immutable`, safe because every upload gets a new key. Server-only: credentials never reach the browser. |
+| `app/(app)/settings/profile/actions.ts` | `updateProfile`: `requireUser`, Zod validation, then (if a file was sent) process and upload the new avatar **before** saving, so a failure changes nothing; update `users` via Drizzle (deleting the new object if that fails); delete the previous avatar only if it was our own upload for this user; `refresh()`. |
+| `components/app/user-avatar.tsx` | Avatar with initials fallback (also when the image fails to load). Uses `next/image` with `unoptimized` and `referrerPolicy="no-referrer"`: the browser loads R2 and provider pictures directly; the Next.js server never fetches image URLs. |
+| `app/api/auth/[provider]/*` | OAuth start (sets `oauth_state` and, when given, `oauth_next` cookies, 10 min) and callback (verifies state, redirects to `safeNext(oauth_next)`). |
+| `proxy.ts` | Routing by sign-in state: `/` → `/dashboard` when a `session` cookie exists (otherwise the landing page); `/dashboard/*`, `/settings/*`, `/groups/*`, `/invite/*` → `/login?next=<page>` when it doesn't. Presence check only; real validation happens in `getCurrentUser()`. |
 | `components/landing/*` | Marketing UI. `hero-preview.tsx` is a static mock, not real data. |
 
 ### Current database schema
 
-Defined in `db/schema/auth.ts` and created by `db/migrations/`. `0000_baseline` reproduces the
+Defined in `db/schema/` and created by `db/migrations/`. `0000_baseline` reproduces the
 original hand-written schema and is idempotent, so it can be recorded on a database that already
-has these tables. `0001_users_timestamptz` converts the `users` timestamps.
+has these tables. `0001_users_timestamptz` converts the `users` timestamps, `0002_user_profile`
+adds the profile, `0003_groups` adds groups, memberships and invites, and `0004_drop_group_key`
+removes the dropped group key (D14). `0005_skills` adds the skill catalog and member skills;
+`0006_seed_skills` seeds the catalog.
 
 ```mermaid
 erDiagram
     USERS ||--o{ SESSIONS : has
     USERS ||--o{ OAUTH_ACCOUNTS : links
+    USERS ||--o{ GROUP_MEMBERSHIPS : has
+    GROUPS ||--o{ GROUP_MEMBERSHIPS : has
+    GROUPS ||--o{ GROUP_INVITES : has
+    GROUP_MEMBERSHIPS ||--o{ GROUP_MEMBER_SKILLS : has
+    SKILLS ||--o{ GROUP_MEMBER_SKILLS : "used in"
     USERS {
         uuid id PK
         varchar username UK "3-50 chars"
@@ -107,7 +142,7 @@ erDiagram
         varchar password_hash "nullable (OAuth-only users)"
         boolean email_verified
         varchar nickname "nullable, max 50"
-        text profile_image "nullable, https URL"
+        text profile_image "nullable: R2 public URL (upload) or provider picture URL"
         timestamptz created_at
         timestamptz updated_at "set on update by Drizzle"
     }
@@ -122,6 +157,45 @@ erDiagram
         text provider_user_id PK
         uuid user_id FK "ON DELETE CASCADE"
         timestamptz created_at
+    }
+    GROUPS {
+        uuid id PK
+        varchar name "1-100 chars, not blank"
+        text description "nullable"
+        boolean is_private "default true (D7)"
+        boolean members_can_create_tasks "default false (D9), used from step 4"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    GROUP_MEMBERSHIPS {
+        uuid user_id PK, FK "ON DELETE CASCADE"
+        uuid group_id PK, FK "ON DELETE CASCADE"
+        enum role "group_role: USER | ADMIN | OWNER"
+        smallint qualification_score "nullable, 0-100"
+        timestamptz joined_at
+        timestamptz left_at "nullable; active = NULL (D13)"
+    }
+    GROUP_INVITES {
+        uuid id PK
+        uuid group_id FK "ON DELETE CASCADE"
+        text token_hash UK "sha256 of the link token (D16)"
+        uuid created_by FK "nullable, ON DELETE SET NULL"
+        timestamptz expires_at "created + 7 days"
+        timestamptz revoked_at "nullable"
+        timestamptz created_at
+    }
+    SKILLS {
+        uuid id PK
+        varchar name UK "max 40; unique on lower(name)"
+        timestamptz created_at
+    }
+    GROUP_MEMBER_SKILLS {
+        uuid user_id PK, FK "with group_id -> membership, CASCADE"
+        uuid group_id PK, FK
+        uuid skill_id PK, FK "ON DELETE CASCADE"
+        smallint level "1-5"
+        timestamptz created_at
+        timestamptz updated_at
     }
 ```
 
@@ -140,7 +214,15 @@ erDiagram
      a provider is linked to an existing user, only empty profile fields are filled. Later sign-ins
      never change the profile.
 - No OAuth access tokens are stored.
-- **Authorization:** only "logged in or not". No roles or group checks exist yet.
+- **Authorization:** pages call `requireUser()` or `requireMembership(groupId, minRole)`; every
+  group write goes through `lib/groups/service.ts`, which re-checks the actor's active membership
+  and role (rules in `lib/groups/rules.ts`). Non-members get "not found".
+- **Group rules (D6–D8, D13, D16–D20):** ADMIN/OWNER manage settings, invites, scores and members;
+  an ADMIN can switch members between USER and ADMIN and remove USERs/ADMINs, but can't create or
+  touch OWNERs; an OWNER can do anything; a group never has zero owners; only OWNERs delete a group
+  (typing its name). Leaving or removal sets `left_at`; rejoining reactivates the membership as USER.
+- **Member skills (D22):** the member themself and OWNERs edit them; every member can see them.
+- **Sign-in redirects:** `?next=` is honored only for same-site paths (`safeNext`).
 
 ### Environment variables
 
@@ -151,6 +233,9 @@ erDiagram
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub **OAuth App** (login only) |
 | `GEMINI_API_KEY` | Planned AI service (Gemini). Not used by code yet. |
+| `R2_ACCOUNT_ID`, `R2_ENDPOINT`, `R2_BUCKET_NAME` | Cloudflare R2 bucket (`lib/storage.ts`). `R2_ACCOUNT_ID` is informational; the endpoint already contains it. |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 API token (server-only) |
+| `R2_PUBLIC_URL` | Public base URL of the bucket; avatar URLs are built from it |
 
 ### Development commands
 
@@ -190,7 +275,7 @@ flowchart TD
     ENGINE -->|review recommendations| APPROVE[Admin approval<br/>confirms or changes assignee]
     APPROVE -->|assign task| TASK
     GH -->|ongoing activity| DEV[GitHub development activity<br/>branch / commit / PR<br/>GitHub sends signed webhook]
-    DEV -->|webhook event| HOOK[Webhook processing<br/>verify signature + deduplicate<br/>persist event, enqueue job<br/>resolve task via link or TKT-123<br/>apply status rules, keep audit trail]
+    DEV -->|webhook event| HOOK[Webhook processing<br/>verify signature + deduplicate<br/>persist event, enqueue job<br/>resolve task via its link<br/>apply status rules, keep audit trail]
     HOOK -->|update linked task| TASK
 ```
 
@@ -247,7 +332,6 @@ erDiagram
         string name
         string description
         boolean isPrivate
-        string key "decision D2: task-ID prefix, e.g. TKT"
         timestamp createdAt
         timestamp updatedAt
     }
@@ -354,12 +438,12 @@ Column types above are conceptual; concrete SQL types are chosen in migrations. 
 
 ### Owner decisions (2026-12-03)
 
-D1–D5 were decided before Phase 0; D6–D15 before Phase 1 (the suggested defaults were accepted).
+D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before Phase 1 step 2; D21–D25 before step 3 (suggested defaults accepted in each case, except where marked revised).
 
 | # | Decision |
 |---|---|
 | D1 | **Data layer:** Drizzle ORM (`drizzle-orm/node-postgres`) with `drizzle-kit` for tracked migrations. |
-| D2 | **Task identifier:** `Task.number` is a per-group sequence (`UNIQUE(groupId, number)`); `Group.key` is a short prefix. A task is referenced as `{Group.key}-{number}`, e.g. `TKT-123`, and is resolved within the group that owns the repository. |
+| D2 | **Task identifier (revised 2026-12-03):** `Task.number` is a per-group sequence (`UNIQUE(groupId, number)`), shown as `#123` inside the group. There is no group key prefix (see D14). |
 | D3 | **Required skills:** a `TaskSkill` table (`taskId`, `skillId`, `minLevel`). Gemini may suggest skills; a person approves them. |
 | D4 | **Status naming:** the PDF's "Completed" is `DONE`. "Needs attention" is a boolean flag `Task.needsAttention`, not a status. |
 | D5 | **User auth fields stay:** `email`, `password_hash`, `email_verified`, `sessions`, and `oauth_accounts` remain; `nickname` and `profileImage` are added. |
@@ -371,8 +455,18 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1 (the suggested defa
 | D11 | **Scales:** `GroupMemberSkill.level` and `TaskSkill.minLevel` are integers 1–5; `qualificationScore` is an optional integer 0–100 set by admins. |
 | D12 | **Statuses:** `TODO`, `ASSIGNED`, `IN_PROGRESS`, `IN_REVIEW`, `TESTING`, `DONE`, plus `CANCELLED`. No `BLOCKED` (the `needsAttention` flag covers it). Assigning a `TODO` task moves it to `ASSIGNED` automatically. |
 | D13 | **Leaving a group:** the membership is **deactivated, not deleted**, so tasks keep their creator. Tasks assigned to the leaving member are unassigned; any that were `ASSIGNED` return to `TODO`. |
-| D14 | **Group key:** 2–6 uppercase letters, chosen at creation and suggested from the name. It must not repeat the key of another group the creator belongs to; it is not globally unique, because task references are resolved within one group. It cannot change once the group has tasks. |
-| D15 | **Profile images:** a URL, not an upload. Filled from the Google/GitHub picture at sign-up when available, and editable in profile settings (`https` only). File uploads need a storage service and are a separate, later decision. |
+| D14 | **No group key (revised 2026-12-03):** the earlier `Group.key` task-ID prefix (e.g. `TKT-123`) was dropped as unnecessary complexity for users. Migration `0004` removes the column. GitHub activity is matched to tasks only through explicit links, not by IDs written in branch names or commits. |
+| D15 | **Profile images (revised 2026-12-03):** uploaded files stored in **Cloudflare R2**, compressed in the browser and re-processed on the server into a 512×512 WebP with metadata removed. Users can no longer paste image URLs. The Google/GitHub picture URL is still used as the default at sign-up, and is replaced by the first upload. |
+| D16 | **Invite links** last 7 days and can be used by anyone, any number of times, until they expire or an `ADMIN`/`OWNER` revokes them. Only a hash of the token is stored, so a link is shown once, when it is created. |
+| D17 | **Deleting a group:** only an `OWNER`, after typing the group's name to confirm. It is a hard delete: memberships, invites (and later tasks) are removed with it. |
+| D18 | **Group URLs** use the group's id (`/groups/{id}`), since group names are not unique. |
+| D19 | **Creating groups:** any signed-in user, no limit. |
+| D20 | **Leaving or removing** a member, and deleting a group, ask for confirmation first. |
+| D21 | **Skill catalog:** seeded with 47 common skills; typing a name that isn't there adds it. Names are unique ignoring case ("react" reuses "React"). No approval step. |
+| D22 | **Who edits a member's skills (owner's choice):** the member themself and the group's **owners**. Admins and other members can see them but not edit them. |
+| D23 | **Skill levels:** 1 Beginner, 2 Basic, 3 Comfortable, 4 Advanced, 5 Expert. |
+| D24 | **Limits:** at most 30 skills per member per group; skill names up to 40 characters. |
+| D25 | **Leaving keeps skills:** they stay with the inactive membership (hidden) and return if the member rejoins, like the qualification score. |
 
 ### Entity notes
 
@@ -381,9 +475,9 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1 (the suggested defa
 | Entity | Key / uniqueness | Rules |
 |---|---|---|
 | `User` | `id`; `username` unique | Profile: `nickname`, `profileImage`. Auth fields (`email`, `password_hash`, `email_verified`) and the `sessions` / `oauth_accounts` tables remain (D5). |
-| `Group` | `id` | `name`, `description`, `isPrivate`, `key` (task-ID prefix, D2). |
+| `Group` | `id` | `name`, `description`, `isPrivate`, `membersCanCreateTasks` (D9). |
 | `GroupMembership` | **PK `(userId, groupId)`** | Group-specific role `OWNER` / `ADMIN` / `USER`; optional `qualificationScore`. A user can belong to many groups with different roles. |
-| `Skill` | `name` unique | Global canonical catalog (React, TypeScript, PostgreSQL…). |
+| `Skill` | `name` unique ignoring case | Global canonical catalog (React, TypeScript, PostgreSQL…), D21. |
 | `GroupMemberSkill` | **PK `(userId, groupId, skillId)`** | Skill `level` for one membership. Skills belong to a membership, so a person's profile can differ per group. |
 | `Task` | `id`; FK `groupId`; **UNIQUE `(groupId, number)`** | Belongs to exactly one group. `createdByMembership` and `assignedToMembership` reference memberships of that group. `priority` and `difficulty` are independent. `needsAttention` flags tasks that need review (e.g. PR closed unmerged) in any status (D4). |
 | `TaskSkill` | **PK `(taskId, skillId)`** | Skills a task requires, with `minLevel`. Input to the assignment engine (D3). |
@@ -478,15 +572,16 @@ Automated status changes keep an audit trail and can be overridden manually.
 
 | # | Gap |
 |---|---|
-| 1 | No domain tables: groups, memberships, skills, tasks, GitHub entities, webhook events. |
+| 1 | No domain tables yet for tasks, GitHub entities, webhook events (groups, memberships and skills exist). |
 | 2 | GitHub is used only as an **OAuth App for login**. The target requires a **GitHub App** installed per group — different credentials and flow. |
 | 3 | No Gemini client or AI service code (`GEMINI_API_KEY` is set but unused). |
 | 4 | No background job / queue infrastructure. |
 | 5 | No module boundaries yet; legacy auth SQL is inline in `lib/` and server actions (raw `pool`, not Drizzle). |
-| 6 | Authorization covers "signed in" (`requireUser`) and role ordering (`hasRole`) only; group membership checks need the Phase 1 tables. |
+| 6 | Leaving or removal doesn't unassign tasks yet (D13); that comes with the tasks table in step 4. |
 | 7 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
 | 8 | Expired sessions are never cleaned up. |
 | 9 | Landing nav links `#features` and `#how-it-works` have no matching sections. |
+| 10 | Avatars are served from the bucket's `r2.dev` URL, which Cloudflare rate-limits and recommends only for development. Production should use a custom domain on the bucket (only `R2_PUBLIC_URL` changes). Existing avatar URLs in the database would then need rewriting. |
 
 ### Gaps inside the target design (need owner input)
 

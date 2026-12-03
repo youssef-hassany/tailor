@@ -7,34 +7,27 @@ import {
 } from "@/lib/profile";
 
 describe("profileSchema", () => {
-  it("trims values and turns blanks into null", () => {
-    expect(
-      profileSchema.parse({ nickname: "  Sam  ", profileImage: "  " }),
-    ).toEqual({ nickname: "Sam", profileImage: null });
+  it("trims the nickname", () => {
+    expect(profileSchema.parse({ nickname: "  Sam  " })).toEqual({ nickname: "Sam" });
   });
 
-  it("accepts an https image URL", () => {
-    const r = profileSchema.parse({
-      nickname: "",
-      profileImage: "https://example.com/me.png",
-    });
-    expect(r.profileImage).toBe("https://example.com/me.png");
+  it("turns a blank nickname into null", () => {
+    expect(profileSchema.parse({ nickname: "   " })).toEqual({ nickname: null });
   });
-
-  it.each(["http://example.com/me.png", "javascript:alert(1)", "data:image/png;base64,AAAA", "not a url"])(
-    "rejects the image URL %s",
-    (profileImage) => {
-      expect(profileSchema.safeParse({ nickname: "", profileImage }).success).toBe(false);
-    },
-  );
 
   it("rejects a nickname over 50 characters", () => {
-    const r = profileSchema.safeParse({ nickname: "x".repeat(51), profileImage: "" });
-    expect(r.success).toBe(false);
+    expect(profileSchema.safeParse({ nickname: "x".repeat(51) }).success).toBe(false);
   });
 });
 
 describe("profileFromProvider", () => {
+  it.each(["http://example.com/me.png", "javascript:alert(1)", "data:image/png;base64,AAAA", "not a url"])(
+    "drops the picture URL %s",
+    (imageUrl) => {
+      expect(profileFromProvider({ name: "x", imageUrl }).profileImage).toBeNull();
+    },
+  );
+
   it("keeps valid provider data", () => {
     expect(
       profileFromProvider({ name: "Sara M.", imageUrl: "https://avatars.example.com/1" }),

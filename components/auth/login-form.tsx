@@ -7,12 +7,14 @@ import { Label } from "@/components/ui/label";
 import { login } from "@/app/(auth)/actions";
 import { OAuthButtons } from "./oauth-buttons";
 
-export function LoginForm() {
+/** `next`: where to go after signing in (checked again on the server). */
+export function LoginForm({ next }: { next?: string }) {
   const [state, action, pending] = useActionState(login, undefined);
 
   return (
     <div className="space-y-6">
       <form action={action} className="space-y-4">
+        {next && <input type="hidden" name="next" value={next} />}
         <div className="space-y-2">
           <Label htmlFor="email">Email</Label>
           <Input
@@ -41,7 +43,7 @@ export function LoginForm() {
         </Button>
       </form>
 
-      <OAuthButtons />
+      <OAuthButtons next={next} />
     </div>
   );
 }
