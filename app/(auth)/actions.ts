@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { DatabaseError } from "pg";
 import { pool } from "@/lib/db";
 import { hashPassword, verifyPassword } from "@/lib/password";
+import { safeNext } from "@/lib/safe-next";
 import { createSession, deleteSession } from "@/lib/session";
 
 export type FormState = { error?: string } | undefined;
@@ -40,7 +41,8 @@ export async function signup(
       return { error: "Username or email is already taken." };
     throw e;
   }
-  redirect("/dashboard"); // must be outside try/catch (redirect works by throwing)
+  // must be outside try/catch (redirect works by throwing)
+  redirect(safeNext(formData.get("next")));
 }
 
 export async function login(
@@ -66,7 +68,7 @@ export async function login(
     return { error: "Invalid email or password." };
 
   await createSession(user.id);
-  redirect("/dashboard");
+  redirect(safeNext(formData.get("next")));
 }
 
 export async function logout() {

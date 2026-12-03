@@ -42,7 +42,7 @@ const providers = [
   { name: "GitHub", href: "/api/auth/github", icon: GithubIcon },
 ] as const;
 
-export function OAuthButtons() {
+export function OAuthButtons({ next }: { next?: string }) {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3" role="separator">
@@ -57,7 +57,7 @@ export function OAuthButtons() {
         {providers.map(({ name, href, icon: Icon }) => (
           <a
             key={name}
-            href={href}
+            href={next ? `${href}?next=${encodeURIComponent(next)}` : href}
             className={cn(
               buttonVariants({ variant: "outline", size: "lg" }),
               "relative w-full justify-center font-medium",

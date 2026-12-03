@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { SignupForm } from "@/components/auth/signup-form";
+import { AuthFormWithNext } from "@/components/auth/auth-form-with-next";
 import { AiHighlight } from "@/components/landing/ai-highlight";
 
 export const metadata: Metadata = {
   title: "Sign up — Tailor",
 };
 
-export default function SignupPage() {
+export default function SignupPage({ searchParams }: PageProps<"/signup">) {
   return (
     <>
       <div className="mb-8 space-y-2 text-center">
@@ -19,17 +18,7 @@ export default function SignupPage() {
         </p>
       </div>
 
-      <SignupForm />
-
-      <p className="mt-6 text-center text-sm text-muted-foreground">
-        Already have an account?{" "}
-        <Link
-          href="/login"
-          className="font-medium text-foreground underline-offset-4 hover:underline"
-        >
-          Log in
-        </Link>
-      </p>
+      <AuthFormWithNext kind="signup" searchParams={searchParams} />
     </>
   );
 }

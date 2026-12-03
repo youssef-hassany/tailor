@@ -49,3 +49,6 @@ export const qualificationScoreSchema = z
   });
 
 export const uuidSchema = z.uuid();
+
+/** Invite tokens are 32 random bytes in base64url (43 characters). */
+export const inviteTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
