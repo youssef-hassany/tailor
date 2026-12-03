@@ -341,6 +341,8 @@ Column types above are conceptual; concrete SQL types are chosen in migrations. 
 
 ### Owner decisions (2026-12-03)
 
+D1–D5 were decided before Phase 0; D6–D15 before Phase 1 (the suggested defaults were accepted).
+
 | # | Decision |
 |---|---|
 | D1 | **Data layer:** Drizzle ORM (`drizzle-orm/node-postgres`) with `drizzle-kit` for tracked migrations. |
@@ -348,6 +350,16 @@ Column types above are conceptual; concrete SQL types are chosen in migrations. 
 | D3 | **Required skills:** a `TaskSkill` table (`taskId`, `skillId`, `minLevel`). Gemini may suggest skills; a person approves them. |
 | D4 | **Status naming:** the PDF's "Completed" is `DONE`. "Needs attention" is a boolean flag `Task.needsAttention`, not a status. |
 | D5 | **User auth fields stay:** `email`, `password_hash`, `email_verified`, `sessions`, and `oauth_accounts` remain; `nickname` and `profileImage` are added. |
+| D6 | **Joining a group:** by **invite link** — an expiring token that an `ADMIN`/`OWNER` creates and shares. No email sending. Email invites may come later. |
+| D7 | **`isPrivate`:** a private group is invite-only. A public group appears in a "browse groups" list and anyone signed in can join it as `USER`. |
+| D8 | **Owners:** a group may have several `OWNER`s but never zero. The last owner cannot leave or be demoted. |
+| D9 | **Who creates manual tasks:** `ADMIN` and `OWNER` always; `USER` only when the group's setting `membersCanCreateTasks` is on (default off). This is the PDF's "permitted member". |
+| D10 | **Scales:** `priority` is `LOW` / `MEDIUM` / `HIGH` / `URGENT`; `difficulty` is an integer 1–5. |
+| D11 | **Scales:** `GroupMemberSkill.level` and `TaskSkill.minLevel` are integers 1–5; `qualificationScore` is an optional integer 0–100 set by admins. |
+| D12 | **Statuses:** `TODO`, `ASSIGNED`, `IN_PROGRESS`, `IN_REVIEW`, `TESTING`, `DONE`, plus `CANCELLED`. No `BLOCKED` (the `needsAttention` flag covers it). Assigning a `TODO` task moves it to `ASSIGNED` automatically. |
+| D13 | **Leaving a group:** the membership is **deactivated, not deleted**, so tasks keep their creator. Tasks assigned to the leaving member are unassigned; any that were `ASSIGNED` return to `TODO`. |
+| D14 | **Group key:** 2–6 uppercase letters, chosen at creation and suggested from the name. It must not repeat the key of another group the creator belongs to; it is not globally unique, because task references are resolved within one group. It cannot change once the group has tasks. |
+| D15 | **Profile images:** a URL, not an upload. Filled from the Google/GitHub picture at sign-up when available, and editable in profile settings (`https` only). File uploads need a storage service and are a separate, later decision. |
 
 ### Entity notes
 
@@ -470,11 +482,8 @@ Automated status changes keep an audit trail and can be overridden manually.
 |---|---|
 | 1 | **Audit trail, per-group sync rules ("if configured"), and comments** are required by the workflow but have no entities. |
 | 2 | **`WebhookEvent` has no payload column.** "Persist event, enqueue job" and safe retries usually need the payload stored. `status` values are not enumerated. |
-| 3 | **`isPrivate` semantics:** are non-private groups discoverable or joinable without an invite? |
-| 4 | **"Permitted member"** for manual task creation: how is that permission granted? |
-| 5 | **Delete behavior** when a membership is removed (`createdByMembership`, `assignedToMembership`). |
-| 6 | **Enum values** for `priority`, `difficulty`, `GitHubIntegration.status`; scale of `level` and `qualificationScore`. |
-| 7 | Whether Gemini proposals (pre-approval) and recommendations are persisted. |
+| 3 | **Enum values** for `GitHubIntegration.status`. |
+| 4 | Whether Gemini proposals (pre-approval) and recommendations are persisted. |
 
 ### Open technical decisions (owner input required)
 
