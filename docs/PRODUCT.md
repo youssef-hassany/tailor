@@ -97,7 +97,7 @@ People join through an invite link, or by joining a public group.
 
 ## Open product decisions
 
-Settled decisions are recorded as D1–D25 in [ARCHITECTURE.md](./ARCHITECTURE.md#owner-decisions-2026-12-03)
+Settled decisions are recorded as D1–D26 in [ARCHITECTURE.md](./ARCHITECTURE.md#owner-decisions-2026-12-03)
 (joining by invite link, group privacy, owners, task permissions, scales, statuses, leaving a group,
 profile images, invites, group deletion). Still unresolved:
 

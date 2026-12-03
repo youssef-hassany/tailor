@@ -132,8 +132,17 @@ export async function updateGroup(userId: string, groupId: string, input: Update
   });
 }
 
-/** D17: owner only, and the typed name must match exactly. */
-export async function deleteGroup(userId: string, groupId: string, confirmName: string) {
+/**
+ * D17: owner only, and the typed name must match exactly.
+ * D26: `onlyIfSoleMember` is set when the last member "leaves" by deleting;
+ * it refuses if someone else has joined since the page was loaded.
+ */
+export async function deleteGroup(
+  userId: string,
+  groupId: string,
+  confirmName: string,
+  { onlyIfSoleMember = false } = {},
+) {
   await db.transaction(async (tx) => {
     const group = await lockGroup(tx, groupId);
     const actor = await requireActor(tx, groupId, userId);
@@ -142,6 +151,16 @@ export async function deleteGroup(userId: string, groupId: string, confirmName: 
     }
     if (confirmName.trim() !== group.name) {
       throw new GroupError("The name you typed doesn't match the group's name.");
+    }
+    if (onlyIfSoleMember) {
+      // Joining also locks the group row, so this count can't change under us.
+      const [{ n }] = await tx
+        .select({ n: count() })
+        .from(groupMemberships)
+        .where(and(eq(groupMemberships.groupId, groupId), isNull(groupMemberships.leftAt)));
+      if (n > 1) {
+        throw new GroupError("Someone else has joined this group. Reload the page to see them.");
+      }
     }
     await tx.delete(groups).where(eq(groups.id, groupId)); // cascades
   });

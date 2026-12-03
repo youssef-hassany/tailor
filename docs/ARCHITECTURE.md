@@ -438,7 +438,7 @@ Column types above are conceptual; concrete SQL types are chosen in migrations. 
 
 ### Owner decisions (2026-12-03)
 
-D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before Phase 1 step 2; D21–D25 before step 3 (suggested defaults accepted in each case, except where marked revised).
+D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before Phase 1 step 2; D21–D25 before step 3; D26 after (suggested defaults accepted in each case, except where marked as the owner's choice or revised).
 
 | # | Decision |
 |---|---|
@@ -467,6 +467,7 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before P
 | D23 | **Skill levels:** 1 Beginner, 2 Basic, 3 Comfortable, 4 Advanced, 5 Expert. |
 | D24 | **Limits:** at most 30 skills per member per group; skill names up to 40 characters. |
 | D25 | **Leaving keeps skills:** they stay with the inactive membership (hidden) and return if the member rejoins, like the qualification score. |
+| D26 | **The only member leaving (owner's choice):** the last owner can't leave (D8), so when they are also the only member, "Leave group" offers to delete the group instead, with the usual name confirmation (D17). The server refuses if someone else has joined in the meantime. |
 
 ### Entity notes
 

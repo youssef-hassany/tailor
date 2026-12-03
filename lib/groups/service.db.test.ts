@@ -182,6 +182,22 @@ describe.skipIf(!url)("group services (database)", () => {
     expect(after).toMatchObject({ name: "Renamed", description: "x", isPrivate: false });
   });
 
+  it("lets the only member delete the group instead of leaving, unless someone joined (D26)", async () => {
+    const owner = await newUser("sole-o");
+    const g = await newGroup(owner);
+    const name = (await q.getGroupForMember(g, owner))!.name;
+
+    const guest = await newUser("sole-g");
+    await svc.acceptInvite(guest, (await svc.createInvite(owner, g)).token);
+    await expect(svc.deleteGroup(owner, g, name, { onlyIfSoleMember: true })).rejects.toThrow(
+      /Someone else has joined/,
+    );
+
+    await svc.removeMember(owner, g, guest); // back to one active member
+    await svc.deleteGroup(owner, g, name, { onlyIfSoleMember: true });
+    expect(await q.getGroupForMember(g, owner)).toBeNull();
+  });
+
   it("deletes a group only for an owner who types its exact name (D17)", async () => {
     const owner = await newUser("del-owner");
     const admin = await newUser("del-admin");

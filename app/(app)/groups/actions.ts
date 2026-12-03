@@ -97,7 +97,9 @@ export async function updateGroupAction(_: ActionState, fd: FormData): Promise<A
 export async function deleteGroupAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const user = await requireUser();
   try {
-    await deleteGroup(user.id, idFrom(fd), str(fd, "confirmText"));
+    await deleteGroup(user.id, idFrom(fd), str(fd, "confirmText"), {
+      onlyIfSoleMember: str(fd, "soleMember") === "1",
+    });
   } catch (e) {
     return failed(e);
   }

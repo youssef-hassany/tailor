@@ -134,7 +134,7 @@ sequenceDiagram
    authorization rules". A group always keeps at least one `OWNER` (D8): the last owner can't
    leave or be demoted, even under concurrent requests (the group row is locked).
 6. **Leave / remove** (D13, D20): after confirmation, the membership is deactivated (`left_at`),
-   not deleted. 📋 Unassigning the member's tasks comes with tasks (step 4).
+   not deleted. The only member (always the last owner) is offered "Delete group" instead (D26). 📋 Unassigning the member's tasks comes with tasks (step 4).
 7. **Settings** (admins/owners): name, description, visibility. **Delete** (D17): owners only,
    after typing the group's name; cascades memberships and invites.
 8. Every group page calls `requireMembership`; non-members get "not found". Every write goes through
