@@ -366,7 +366,7 @@ Column types above are conceptual; concrete SQL types are chosen in migrations. 
 
 ### Owner decisions (2026-12-03)
 
-D1–D5 were decided before Phase 0; D6–D15 before Phase 1 (the suggested defaults were accepted).
+D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before Phase 1 step 2 (suggested defaults accepted in each case).
 
 | # | Decision |
 |---|---|
@@ -385,6 +385,11 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1 (the suggested defa
 | D13 | **Leaving a group:** the membership is **deactivated, not deleted**, so tasks keep their creator. Tasks assigned to the leaving member are unassigned; any that were `ASSIGNED` return to `TODO`. |
 | D14 | **Group key:** 2–6 uppercase letters, chosen at creation and suggested from the name. It must not repeat the key of another group the creator belongs to; it is not globally unique, because task references are resolved within one group. It cannot change once the group has tasks. |
 | D15 | **Profile images (revised 2026-12-03):** uploaded files stored in **Cloudflare R2**, compressed in the browser and re-processed on the server into a 512×512 WebP with metadata removed. Users can no longer paste image URLs. The Google/GitHub picture URL is still used as the default at sign-up, and is replaced by the first upload. |
+| D16 | **Invite links** last 7 days and can be used by anyone, any number of times, until they expire or an `ADMIN`/`OWNER` revokes them. Only a hash of the token is stored, so a link is shown once, when it is created. |
+| D17 | **Deleting a group:** only an `OWNER`, after typing the group's name to confirm. It is a hard delete: memberships, invites (and later tasks) are removed with it. |
+| D18 | **Group URLs** use the group's id (`/groups/{id}`), because keys are not unique across groups (D14). |
+| D19 | **Creating groups:** any signed-in user, no limit. |
+| D20 | **Leaving or removing** a member, and deleting a group, ask for confirmation first. |
 
 ### Entity notes
 
