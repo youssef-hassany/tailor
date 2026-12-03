@@ -1,0 +1,464 @@
+# Tailor — Architecture
+
+This document has three parts that must stay separate:
+
+- **Part A — Current implementation:** what exists in the code today.
+- **Part B — Intended architecture:** the target design from
+  [`tailor_updated_architecture_diagrams.pdf`](./tailor_updated_architecture_diagrams.pdf).
+  Nothing in Part B is implemented unless Part A says so.
+- **Part C — Gaps and open decisions:** where A and B differ, and what is still undecided.
+
+Related: [PRODUCT.md](./PRODUCT.md) · [WORKFLOWS.md](./WORKFLOWS.md)
+
+---
+
+## Part A — Current implementation
+
+### Technology stack
+
+| Concern | Choice |
+|---|---|
+| Framework | **Next.js 16.5** (App Router, Turbopack). Breaking changes vs. older Next — see `AGENTS.md` and `node_modules/next/dist/docs/`. |
+| Rendering config | `cacheComponents: true`, `partialPrefetching: true` (`next.config.ts`) |
+| UI | React 19.3, TypeScript (strict), Tailwind CSS v4, shadcn (`base-nova` style) on `@base-ui/react`, `lucide-react` icons |
+| Database | PostgreSQL |
+| DB access | Raw SQL via `pg` (`Pool`, max 10 connections). **No ORM / query builder.** |
+| Migrations | Plain SQL files in `db/migrations/`, applied manually. **No migration runner, no tracking table.** |
+| Auth | Hand-rolled: scrypt passwords, DB-backed sessions, OAuth 2.0 (Google, GitHub OAuth App) |
+| Validation | Hand-written checks. **No schema library.** |
+| Tests | **None.** |
+| Background jobs | **None.** |
+| AI | **None in code.** The target provider is **Gemini**; `GEMINI_API_KEY` is set but unused. |
+
+### Directory structure
+
+```
+app/
+  layout.tsx                 Root layout: fonts (Inter, Outfit, Geist), globals.css
+  page.tsx                   Landing page
+  globals.css                Tailwind v4 theme tokens
+  (auth)/
+    actions.ts               Server actions: signup, login, logout
+    layout.tsx               Centered auth layout with logo
+    login/page.tsx, signup/page.tsx
+  (app)/
+    dashboard/page.tsx       Authenticated placeholder
+  api/auth/[provider]/
+    route.ts                 GET → start OAuth (google | github)
+    callback/route.ts        GET → finish OAuth, create session
+components/
+  auth/                      login-form, signup-form (client, useActionState), oauth-buttons
+  landing/                   navbar, mobile-nav, hero, hero-preview (static mock data), logo, ai-highlight
+  ui/                        shadcn primitives: button, input, label, sheet
+lib/
+  db.ts                      Shared pg Pool
+  session.ts                 createSession, deleteSession, getCurrentUser
+  oauth.ts                   Provider config, code exchange, profile fetch, account linking
+  password.ts                hashPassword / verifyPassword (scrypt)
+  site-config.ts             Marketing copy and nav links
+  utils.ts                   cn() helper
+db/migrations/               001_create_users_table.sql, 002_auth.sql
+docs/                        Product, architecture, workflow docs + architecture diagrams PDF
+proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /dashboard/*
+```
+
+### Module responsibilities (current)
+
+| Module | Responsibility |
+|---|---|
+| `lib/db.ts` | Single shared connection pool. All SQL goes through it. |
+| `lib/password.ts` | scrypt (N=2¹⁷, r=8, p=1, 64-byte key, 16-byte salt), stored as `salt:hash` hex; constant-time compare. |
+| `lib/session.ts` | Issues a random 32-byte token; stores only its SHA-256 in `sessions`; httpOnly, `SameSite=Lax` cookie `session`, 30-day expiry. `getCurrentUser()` is wrapped in React `cache()` (one query per request). |
+| `lib/oauth.ts` | Builds authorize URLs, exchanges codes, fetches profiles, and `findOrCreateOAuthUser` (transactional account linking). |
+| `app/(auth)/actions.ts` | Sign-up validation and insert, login with timing equalization, logout. |
+| `app/api/auth/[provider]/*` | OAuth start (sets `oauth_state` cookie, 10 min) and callback (verifies state). |
+| `proxy.ts` | Redirects `/dashboard/*` to `/login` if **no** `session` cookie. Presence check only; real validation happens in `getCurrentUser()`. |
+| `components/landing/*` | Marketing UI. `hero-preview.tsx` is a static mock, not real data. |
+
+### Current database schema
+
+Matches `db/migrations/` and the live database.
+
+```mermaid
+erDiagram
+    USERS ||--o{ SESSIONS : has
+    USERS ||--o{ OAUTH_ACCOUNTS : links
+    USERS {
+        uuid id PK
+        varchar username UK "3-50 chars"
+        varchar email UK "lower-cased, max 100"
+        varchar password_hash "nullable (OAuth-only users)"
+        boolean email_verified
+        timestamp created_at "no time zone"
+        timestamp updated_at "no time zone, not auto-maintained"
+    }
+    SESSIONS {
+        text id PK "sha256(cookie token)"
+        uuid user_id FK "ON DELETE CASCADE"
+        timestamptz expires_at
+        timestamptz created_at
+    }
+    OAUTH_ACCOUNTS {
+        text provider PK "google | github"
+        text provider_user_id PK
+        uuid user_id FK "ON DELETE CASCADE"
+        timestamptz created_at
+    }
+```
+
+### Authentication and authorization rules (current)
+
+- Passwords: 8–128 chars. Usernames: `^[a-zA-Z0-9_-]{3,50}$`. Emails are lower-cased.
+- Login returns one generic error for unknown email and wrong password, and hashes anyway on unknown
+  email to equalize timing.
+- OAuth linking:
+  1. An existing `(provider, provider_user_id)` link wins.
+  2. Otherwise the provider's email must be **verified** by the provider, or login fails.
+  3. If a local user with that email exists but is **unverified**, their `password_hash` is cleared
+     and the account is marked verified (prevents pre-registration takeover).
+  4. Otherwise a new user is created with username `<sanitized>-<6 hex>`.
+- No OAuth access tokens are stored.
+- **Authorization:** only "logged in or not". No roles or group checks exist yet.
+
+### Environment variables
+
+| Name | Used by |
+|---|---|
+| `DATABASE_URL` | `lib/db.ts` |
+| `APP_URL` | OAuth redirect URIs and callback redirects |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub **OAuth App** (login only) |
+| `GEMINI_API_KEY` | Planned AI service (Gemini). Not used by code yet. |
+
+### Development commands
+
+| Task | Command |
+|---|---|
+| Install | `npm install` |
+| Dev server | `npm run dev` |
+| Production build | `npm run build` |
+| Start built app | `npm run start` |
+| Lint | `npm run lint` |
+| Type-check | `npx tsc --noEmit` |
+| Tests | *No test runner configured yet.* |
+| Migrate | *No runner yet.* Apply new files in order: `psql "$DATABASE_URL" -f db/migrations/NNN_name.sql` |
+
+---
+
+## Part B — Intended architecture
+
+> **Source of truth:** `docs/tailor_updated_architecture_diagrams.pdf` (page 1: database model,
+> page 2: system workflow). Nothing in Part B is
+> implemented unless Part A says so.
+
+### System workflow
+
+```mermaid
+flowchart TD
+    OWNER[Group owner / admin<br/>chooses how work enters Tailor]
+    OWNER -->|describe goal| AI[1. AI task generation<br/>Gemini returns structured proposals<br/>admin reviews / edits / approves]
+    OWNER -->|create manually| MAN[2. Manual task creation<br/>admin or permitted member<br/>title, description, priority, deadline]
+    OWNER -->|connect GitHub| GH[3. GitHub issue import<br/>install Tailor GitHub App<br/>select repos + issues, normalize]
+    AI -->|create approved tasks| TASK[Unified Tailor Task<br/>source = AI / MANUAL / GITHUB<br/>optional links to issues and PRs]
+    MAN -->|create task| TASK
+    GH -->|create + link task| TASK
+    TASK -->|task details| ENGINE[AI assignment engine<br/>skills + levels, difficulty + experience,<br/>workload + availability, work history<br/>returns ranked recommendations]
+    ENGINE -->|review recommendations| APPROVE[Admin approval<br/>confirms or changes assignee]
+    APPROVE -->|assign task| TASK
+    GH -->|ongoing activity| DEV[GitHub development activity<br/>branch / commit / PR<br/>GitHub sends signed webhook]
+    DEV -->|webhook event| HOOK[Webhook processing<br/>verify signature + deduplicate<br/>persist event, enqueue job<br/>resolve task via link or TKT-123<br/>apply status rules, keep audit trail]
+    HOOK -->|update linked task| TASK
+```
+
+### Logical modules
+
+These are **module boundaries inside one application**, not microservices.
+
+| Module | Responsibility |
+|---|---|
+| Group/team service | Groups (incl. privacy), memberships, roles, qualification scores, member skills |
+| Task service | Create and manage tasks, assignments, statuses, lifecycle timestamps |
+| AI service (Gemini) | Generate structured task proposals from a goal; rank and explain assignee recommendations |
+| GitHub integration service | GitHub App installation per group, connected repositories, issue import, task ↔ issue / PR links |
+| Webhook handler | Verify signature, deduplicate on delivery ID, persist `WebhookEvent`, enqueue job |
+| Background workers | Resolve linked tasks, apply status rules, record audit trail, update sync state |
+| Database | Core domain data plus mappings to external GitHub resources |
+
+### Database model
+
+Transcribed from PDF page 1. Relationship lines marked *(interpreted)* are partly hidden behind other
+boxes in the diagram.
+
+```mermaid
+erDiagram
+    USER ||--o{ GROUP_MEMBERSHIP : "1:many"
+    GROUP ||--o{ GROUP_MEMBERSHIP : "1:many"
+    GROUP ||--o{ TASK : "owns (interpreted)"
+    GROUP ||--o| GITHUB_INTEGRATION : "connects (interpreted)"
+    GROUP_MEMBERSHIP ||--o{ GROUP_MEMBER_SKILL : "1:many"
+    SKILL ||--o{ GROUP_MEMBER_SKILL : "1:many"
+    GROUP_MEMBERSHIP ||--o{ TASK : "creator"
+    GROUP_MEMBERSHIP |o--o{ TASK : "assignee"
+    GITHUB_INTEGRATION ||--o{ CONNECTED_REPOSITORY : "1:many"
+    GITHUB_INTEGRATION ||--o{ WEBHOOK_EVENT : "1:many"
+    CONNECTED_REPOSITORY ||--o{ EXTERNAL_ISSUE : "1:many"
+    CONNECTED_REPOSITORY ||--o{ EXTERNAL_PULL_REQUEST : "1:many"
+    TASK ||--o{ TASK_ISSUE_LINK : "many:many"
+    EXTERNAL_ISSUE ||--o{ TASK_ISSUE_LINK : "many:many"
+    TASK ||--o{ TASK_PULL_REQUEST_LINK : "many:many"
+    EXTERNAL_PULL_REQUEST ||--o{ TASK_PULL_REQUEST_LINK : "many:many"
+
+    USER {
+        id id PK
+        string username UK
+        string nickname
+        string profileImage
+        timestamp createdAt
+        timestamp updatedAt
+    }
+    GROUP {
+        id id PK
+        string name
+        string description
+        boolean isPrivate
+        timestamp createdAt
+        timestamp updatedAt
+    }
+    GROUP_MEMBERSHIP {
+        id userId PK, FK
+        id groupId PK, FK
+        enum role "OWNER | ADMIN | USER"
+        number qualificationScore "optional"
+    }
+    SKILL {
+        id id PK
+        string name UK
+    }
+    GROUP_MEMBER_SKILL {
+        id userId PK, FK
+        id groupId PK, FK
+        id skillId PK, FK
+        number level
+    }
+    TASK {
+        id id PK
+        id groupId FK
+        string title
+        string description
+        enum status
+        enum priority
+        enum difficulty
+        number estimatedHours
+        timestamp deadline
+        id createdByMembership FK
+        id assignedToMembership FK
+        enum source "MANUAL | AI | GITHUB"
+        timestamp startedAt
+        timestamp completedAt
+        timestamp createdAt
+        timestamp updatedAt
+    }
+    GITHUB_INTEGRATION {
+        id id PK
+        id groupId FK, UK
+        string installationId
+        id connectedByUserId
+        timestamp connectedAt
+        string status
+    }
+    CONNECTED_REPOSITORY {
+        id id PK
+        id integrationId FK
+        string githubRepoId UK
+        string fullName
+        string defaultBranch
+        timestamp lastSyncedAt
+    }
+    EXTERNAL_ISSUE {
+        id id PK
+        id repositoryId FK
+        string githubIssueId "UNIQUE(repositoryId, githubIssueId)"
+        number issueNumber
+        string title
+        string state
+        string url
+        timestamp updatedAt
+    }
+    EXTERNAL_PULL_REQUEST {
+        id id PK
+        id repositoryId FK
+        string githubPrId "UNIQUE(repositoryId, githubPrId)"
+        number prNumber
+        string title
+        string state
+        string url
+        timestamp mergedAt
+    }
+    TASK_ISSUE_LINK {
+        id taskId PK, FK
+        id externalIssueId PK, FK
+        boolean syncEnabled
+    }
+    TASK_PULL_REQUEST_LINK {
+        id taskId PK, FK
+        id pullRequestId PK, FK
+        boolean syncEnabled
+    }
+    WEBHOOK_EVENT {
+        id id PK
+        id integrationId FK
+        string deliveryId UK
+        string eventType
+        string action
+        timestamp processedAt
+        string status
+    }
+```
+
+Column types above are conceptual; concrete SQL types are chosen in migrations.
+
+### Entity notes
+
+**Core domain**
+
+| Entity | Key / uniqueness | Rules |
+|---|---|---|
+| `User` | `id`; `username` unique | Profile: `nickname`, `profileImage`. The PDF does not show auth fields; the existing `email`, `password_hash`, `email_verified`, `sessions`, and `oauth_accounts` remain (see Part C). |
+| `Group` | `id` | `name`, `description`, `isPrivate`. |
+| `GroupMembership` | **PK `(userId, groupId)`** | Group-specific role `OWNER` / `ADMIN` / `USER`; optional `qualificationScore`. A user can belong to many groups with different roles. |
+| `Skill` | `name` unique | Global canonical catalog (React, TypeScript, PostgreSQL…). |
+| `GroupMemberSkill` | **PK `(userId, groupId, skillId)`** | Skill `level` for one membership. Skills belong to a membership, so a person's profile can differ per group. |
+| `Task` | `id`; FK `groupId` | Belongs to exactly one group. `createdByMembership` and `assignedToMembership` reference memberships of that group. `priority` and `difficulty` are independent. |
+
+**GitHub integration**
+
+| Entity | Key / uniqueness | Rules |
+|---|---|---|
+| `GitHubIntegration` | **`groupId` unique** | At most one GitHub App installation per group. Owned by the group; `connectedByUserId` is kept for audit. `status` tracks the installation's state (e.g. revoked). |
+| `ConnectedRepository` | **`githubRepoId` unique (global)** | A GitHub repository can be connected to **only one** Tailor group. `lastSyncedAt` supports reconciliation. |
+| `ExternalIssue` | **UNIQUE `(repositoryId, githubIssueId)`** | Synchronized issue metadata. |
+| `ExternalPullRequest` | **UNIQUE `(repositoryId, githubPrId)`** | Synchronized PR metadata incl. `mergedAt`. Distinct from issues. |
+| `TaskIssueLink` | **PK `(taskId, externalIssueId)`** | Many-to-many; `syncEnabled` turns automatic sync on/off **per link**. |
+| `TaskPullRequestLink` | **PK `(taskId, pullRequestId)`** | Many-to-many (a PR may address several tasks); `syncEnabled` per link. |
+| `WebhookEvent` | **`deliveryId` unique** | `eventType`, `action`, processing `status`, `processedAt`. |
+
+### Business rules and constraints
+
+1. **One task model:** AI, manual, and GitHub sources all create or map to `Task`.
+2. **Memberships are group-scoped;** roles and skills live on the membership, never on `User`.
+3. **Tasks belong to one group;** the creator and assignee must be members of that group
+   (application validation, plus a DB constraint where practical, e.g. composite FKs including
+   `groupId`).
+4. **Skills are normalized:** a global `Skill` catalog; levels on `GroupMemberSkill`.
+5. **AI is advisory:** Gemini output is structured and schema-validated; an admin reviews, edits, and
+   approves proposals before they become tasks with `source = AI`. Assignee recommendations are ranked
+   and explained; an admin confirms or changes the assignee.
+6. **Manual tasks** are created by an admin or a permitted member.
+7. **One GitHub installation per group** (`groupId` unique), owned by the group, not the installer.
+8. **One group per repository** (`githubRepoId` globally unique).
+9. **Decoupled integration:** `Task` has no GitHub columns; GitHub data lives in its own tables and
+   link tables. A task may have zero, one, or many linked issues and PRs.
+10. **Idempotent import and sync,** enforced by the unique constraints above. Issues and PRs are
+    separate types; PRs returned by the issues API are handled separately.
+11. **Per-link sync control:** automation only applies through links with `syncEnabled = true`.
+12. **Manual overrides and sync-ownership rules take precedence** over automatic status changes.
+13. **Cross-group safety:** a task and the repository it is linked through must belong to the same
+    group.
+14. **Secrets stay server-side:** store GitHub tokens securely and never expose them to the client.
+
+### Status policy (suggested, configurable per group)
+
+| GitHub activity | Tailor behavior |
+|---|---|
+| First linked development activity | → In Progress |
+| PR opened | → In Review |
+| Changes requested | → In Progress |
+| PR merged | → Completed (if configured) |
+| PR closed unmerged | → Needs attention; never auto-complete |
+| Manual override / sync-ownership rule | Takes precedence over all of the above |
+
+### Data ownership (source of truth)
+
+| Data | Source of truth |
+|---|---|
+| GitHub repository / issue / PR IDs, numbers, URLs | GitHub |
+| Imported issue content | GitHub initially; sync behavior configurable |
+| Assignment | Tailor |
+| AI difficulty and recommendations | Tailor |
+| Internal comments | Tailor |
+| Development activity, PR lifecycle | GitHub |
+| Task status | Tailor workflow, updated by configured GitHub events |
+
+Automated status changes keep an audit trail and can be overridden manually.
+
+### Security and reliability requirements
+
+- Request only the GitHub permissions Tailor needs; installation credentials stay server-side.
+- Verify webhook signatures; deduplicate on `deliveryId`.
+- Persist deliveries and process them in background jobs; handlers and jobs are idempotent.
+- Handle pagination, rate limits, revoked installations (`GitHubIntegration.status`), and deleted or
+  inaccessible repositories.
+- Track `lastSyncedAt` and provide retry and reconciliation for missed updates.
+- Enforce group membership and role checks for task creation, assignment, and GitHub management.
+
+### Implementation phases (target order)
+
+1. Core domain: users, groups, memberships, skills, tasks
+2. GitHub connection: GitHub App, connect a group, select repositories
+3. Issue import with external mappings
+4. Task ↔ issue / PR linking
+5. Webhook synchronization
+6. AI task generation (Gemini) with approval
+7. AI assignment recommendations
+8. Developer work insights
+
+---
+
+## Part C — Gaps and open decisions
+
+### Implementation vs. target
+
+| # | Gap |
+|---|---|
+| 1 | No domain tables: groups, memberships, skills, tasks, GitHub entities, webhook events. |
+| 2 | `users` lacks `nickname` and `profileImage`. |
+| 3 | GitHub is used only as an **OAuth App for login**. The target requires a **GitHub App** installed per group — different credentials and flow. |
+| 4 | No Gemini client or AI service code (`GEMINI_API_KEY` is set but unused). |
+| 5 | No background job / queue infrastructure. |
+| 6 | No module boundaries; SQL is inline in `lib/` and server actions. |
+| 7 | No authorization layer (group membership / role checks). |
+| 8 | No schema validation library (required for Gemini output and API input). |
+| 9 | No migration runner or tracking table. |
+| 10 | `users.created_at` / `updated_at` are `TIMESTAMP` without time zone; newer tables use `TIMESTAMPTZ`. `updated_at` is not maintained automatically. |
+| 11 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
+| 12 | Expired sessions are never cleaned up. |
+| 13 | `app/(app)/dashboard/page.tsx` reads cookies without a `<Suspense>` boundary; with `cacheComponents` this is expected to trigger Next's "Uncached data was accessed outside of `<Suspense>`" error (not yet verified with `next build`). |
+| 14 | Landing nav links `#features` and `#how-it-works` have no matching sections. |
+
+### Gaps inside the target design (need owner input)
+
+| # | Gap |
+|---|---|
+| 1 | **Auth fields on `User`:** the PDF shows no `email` / password / verification fields. Assumed to be omitted from the diagram and kept as implemented — to be confirmed. |
+| 2 | **Task identifier:** webhooks resolve tasks via `TKT-123`, but `Task` has no key/number field. Format, prefix, and scope (per group?) undefined. |
+| 3 | **Required skills:** the assignment engine uses "required skills + skill levels", but there is no task ↔ skill entity. Store them, or have Gemini infer them per request? |
+| 4 | **Status names:** the policy uses "Completed" and "Needs attention", which are not in the status list (`TODO`, `ASSIGNED`, `IN_PROGRESS`, `IN_REVIEW`, `TESTING`, `DONE`). Is Completed = `DONE`? Is "Needs attention" a status or a flag? |
+| 5 | **Audit trail, per-group sync rules ("if configured"), and comments** are required by the workflow but have no entities. |
+| 6 | **`WebhookEvent` has no payload column.** "Persist event, enqueue job" and safe retries usually need the payload stored. `status` values are not enumerated. |
+| 7 | **`isPrivate` semantics:** are non-private groups discoverable or joinable without an invite? |
+| 8 | **"Permitted member"** for manual task creation: how is that permission granted? |
+| 9 | **Delete behavior** when a membership is removed (`createdByMembership`, `assignedToMembership`). |
+| 10 | **Enum values** for `priority`, `difficulty`, `GitHubIntegration.status`; scale of `level` and `qualificationScore`. |
+| 11 | Whether Gemini proposals (pre-approval) and recommendations are persisted. |
+
+### Open technical decisions (owner input required)
+
+1. Data layer: keep raw `pg` + SQL, or adopt an ORM / query builder? Which migration runner?
+2. GitHub: one GitHub App for both login and installations, or keep the OAuth App for login plus a
+   separate GitHub App?
+3. Hosting target (serverless vs. long-running Node) → background job mechanism.
+4. Validation library choice.
+5. Test framework choice.
+
+**Resolved by the PDF:** AI provider is **Gemini**; one GitHub installation per group; a repository
+belongs to only one group; sync is toggled per task ↔ issue / PR link.

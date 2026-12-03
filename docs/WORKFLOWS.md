@@ -1,0 +1,221 @@
+# Tailor — Workflows
+
+Each workflow is marked **✅ Implemented** or **📋 Planned**. Planned workflows follow the system
+workflow on page 2 of [`tailor_updated_architecture_diagrams.pdf`](./tailor_updated_architecture_diagrams.pdf)
+(summarized in [ARCHITECTURE.md](./ARCHITECTURE.md) Part B). Steps marked *(open decision)* are not
+yet decided.
+
+---
+
+## Implemented
+
+### ✅ Email/password sign-up
+
+`components/auth/signup-form.tsx` → `signup` in `app/(auth)/actions.ts`
+
+1. Validate: username `^[a-zA-Z0-9_-]{3,50}$`, email format and ≤ 100 chars (lower-cased),
+   password 8–128 chars.
+2. Hash the password with scrypt (`lib/password.ts`).
+3. `INSERT INTO users`. A unique violation (`23505`) → "Username or email is already taken."
+4. `createSession(userId)` → redirect to `/dashboard`.
+
+The account is created with `email_verified = false`; there is no verification step yet.
+
+### ✅ Email/password login
+
+`login` in `app/(auth)/actions.ts`
+
+1. Look up the user by lower-cased email.
+2. If no user or no password hash (OAuth-only account): hash anyway (timing equalization) and return
+   the generic "Invalid email or password."
+3. Verify scrypt hash (constant-time). On success, `createSession` → `/dashboard`.
+
+### ✅ OAuth login (Google / GitHub)
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant T as Tailor
+    participant P as Provider (Google/GitHub)
+    B->>T: GET /api/auth/{provider}
+    T->>B: Set oauth_state cookie (10 min), redirect to provider
+    B->>P: Authorize
+    P->>B: Redirect to /api/auth/{provider}/callback?code&state
+    B->>T: GET callback
+    T->>T: Compare state with cookie, delete cookie
+    T->>P: Exchange code for access token
+    T->>P: Fetch profile (+ /user/emails for GitHub)
+    T->>T: findOrCreateOAuthUser (transaction)
+    T->>B: Set session cookie, redirect /dashboard
+```
+
+Account linking inside `findOrCreateOAuthUser`:
+
+1. Existing `oauth_accounts (provider, provider_user_id)` → that user.
+2. Provider email must be verified, otherwise fail → `/login?error=oauth`.
+3. A user with that email exists → link. If that user was unverified, clear its password and mark it
+   verified.
+4. No user → create `<sanitized-name>-<6 hex>` with `email_verified = true`, then link.
+
+Any failure redirects to `/login?error=oauth`. The access token is discarded after the profile fetch.
+
+### ✅ Session check and logout
+
+- `proxy.ts` redirects `/dashboard/*` to `/login` if the `session` cookie is **absent**.
+- Pages call `getCurrentUser()`: SHA-256 of the cookie → `sessions` row with `expires_at > now()`
+  joined to `users`. `null` → redirect to `/login`.
+- `logout` deletes the `sessions` row and the cookie, then redirects to `/login`.
+
+---
+
+## Planned
+
+### 📋 Group and membership management
+
+1. A user maintains a profile (`nickname`, `profileImage`).
+2. An authenticated user creates a group (`name`, `description`, `isPrivate`) and becomes its
+   `OWNER`.
+3. Members join *(mechanism and meaning of `isPrivate`: open decision)* and receive a
+   `GroupMembership` with a role (`OWNER` / `ADMIN` / `USER`) and an optional `qualificationScore`.
+4. Members maintain per-group skills: pick a `Skill` from the global catalog and set a `level`
+   (`GroupMemberSkill`).
+5. Every group-scoped action first resolves the caller's membership and checks the role.
+
+### 📋 Task lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> TODO
+    TODO --> ASSIGNED: assignee set
+    ASSIGNED --> IN_PROGRESS
+    IN_PROGRESS --> IN_REVIEW
+    IN_REVIEW --> IN_PROGRESS: changes requested
+    IN_REVIEW --> TESTING
+    TESTING --> DONE
+    IN_REVIEW --> DONE: PR merged (if group rules allow)
+    DONE --> [*]
+```
+
+The suggested statuses come from the design. Exact allowed transitions, and whether `BLOCKED` /
+`CANCELLED` exist, are *(open decision)*. The PDF's status policy says "Completed" (assumed to be
+`DONE`) and "Needs attention" (status or flag: *open decision*). Set `startedAt` / `completedAt` on
+entering `IN_PROGRESS` / `DONE`. A manual status change always wins over automation.
+
+### 📋 Manual task creation
+
+1. An admin or a permitted member *(how permission is granted: open decision)* fills in title,
+   description, priority, and deadline (plus optional difficulty and estimated hours).
+2. Validate input; if an assignee is given, verify they are a member of the same group.
+3. Save the `Task` in the group's workspace with `source = MANUAL` and
+   `createdByMembership` = the caller's membership.
+
+### 📋 AI task generation
+
+1. An admin enters a goal in natural language.
+2. The AI service calls **Gemini**, which returns **structured** proposals: title, description,
+   suggested priority and difficulty, required skills, estimated effort, optional
+   dependencies/notes.
+3. Validate the output against a schema; reject or repair invalid output. Never parse free text.
+4. The admin reviews, edits, and approves proposals. *(Whether drafts are persisted: open decision.)*
+5. Approved proposals become normal tasks with `source = AI`. Nothing is created or assigned without
+   review.
+
+### 📋 Assignment recommendation
+
+1. Input: the task details (required skills, difficulty) and the group's memberships.
+   *(Where required skills are stored: open decision — no task ↔ skill entity in the model.)*
+2. Signals: required skills vs. `GroupMemberSkill.level`, difficulty vs. experience
+   (`qualificationScore`), current workload and availability, relevant work history where the data is
+   reliable. Raw commit counts are not a measure of ability.
+3. Output: a ranked list of members with an explanation for each.
+4. **Admin approval:** the admin confirms the recommendation or changes the assignee; the assignment
+   is saved (`assignedToMembership`).
+
+### 📋 GitHub App connection
+
+```mermaid
+sequenceDiagram
+    participant A as Group owner/admin
+    participant T as Tailor
+    participant G as GitHub
+    A->>T: Connect GitHub for group X
+    T->>G: Redirect to GitHub App installation
+    A->>G: Install on selected repositories, grant permissions
+    G->>T: Installation callback (installation_id)
+    T->>T: Verify caller is OWNER/ADMIN of group X
+    T->>T: Create GitHubIntegration (groupId, installationId, connectedByUserId, connectedAt, status)
+    A->>T: Select repositories to use
+    T->>T: Create ConnectedRepository rows (githubRepoId, fullName, defaultBranch)
+```
+
+- **One integration per group** (`GitHubIntegration.groupId` is unique). It belongs to the group, so
+  it survives the installer leaving; `connectedByUserId` is kept for audit.
+- **One group per repository** (`ConnectedRepository.githubRepoId` is unique). Connecting a
+  repository that another group already uses must be refused.
+- Installation credentials stay server-side.
+- Revoked installations (`GitHubIntegration.status`) and removed repositories must be handled
+  (via webhooks and API errors).
+
+### 📋 GitHub issue import
+
+1. An admin browses issues in a connected repository (paginated, rate-limit aware).
+2. Skip pull requests returned by the issues API; they are a separate type.
+3. The admin selects issues to import.
+4. For each issue, inside one transaction:
+   - Upsert `ExternalIssue` on `(repositoryId, githubIssueId)`.
+   - If a `TaskIssueLink` already exists → do nothing (idempotent).
+   - Otherwise create `Task` (`source = GITHUB`, content normalized from the issue) and a
+     `TaskIssueLink` (`syncEnabled` default: *open decision*).
+5. The repository, task, and group must all match.
+6. Update `ConnectedRepository.lastSyncedAt`.
+
+### 📋 Webhook lifecycle
+
+```mermaid
+sequenceDiagram
+    participant G as GitHub
+    participant W as Webhook handler
+    participant DB as Database
+    participant Q as Job queue
+    participant J as Worker
+    G->>W: POST delivery (X-GitHub-Delivery, X-Hub-Signature-256)
+    W->>W: Verify HMAC signature (reject on failure)
+    W->>DB: Insert WebhookEvent (integrationId, deliveryId, eventType, action, status)
+    alt duplicate delivery
+        W-->>G: 2xx, no further work
+    else new delivery
+        W->>Q: Enqueue processing
+        W-->>G: 2xx quickly
+    end
+    Q->>J: Process event
+    J->>DB: Resolve integration, repository, linked task(s)
+    J->>DB: Upsert ExternalIssue / ExternalPullRequest
+    J->>DB: Skip links with syncEnabled = false
+    J->>DB: Apply status rules (manual overrides win), update task, write audit record
+    J->>DB: Set WebhookEvent status and processedAt
+```
+
+**Resolving the task** (in priority order):
+
+1. Explicit `TaskIssueLink` / `TaskPullRequestLink`.
+2. A recognized task identifier (e.g. `TKT-123`) in the branch name, commit message, or PR
+   title/body. Validate it belongs to the same group before linking. *(Identifier field and format:
+   open decision.)*
+
+**Suggested status policy** (from the PDF; groups can configure):
+
+| GitHub activity | Tailor behavior |
+|---|---|
+| First linked development activity | → In Progress |
+| PR opened | → In Review |
+| Changes requested | → In Progress |
+| PR merged | → Completed (if configured) |
+| PR closed unmerged | → Needs attention; never auto-complete |
+
+Manual overrides and sync-ownership rules take precedence. A merged PR does not necessarily
+complete a task that spans several PRs or repositories.
+
+**Reliability requirements:** handlers and jobs are idempotent, failed jobs are retryable, and sync
+timestamps are tracked so missed events can be reconciled. *(Open decisions: queue technology,
+`WebhookEvent.status` values, whether the payload is stored for retries, and the audit-trail and
+sync-rule entities.)*
