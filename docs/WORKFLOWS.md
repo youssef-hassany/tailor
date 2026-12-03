@@ -140,12 +140,19 @@ sequenceDiagram
 8. Every group page calls `requireMembership`; non-members get "not found". Every write goes through
    `lib/groups/service.ts`, which re-checks membership and role in its transaction.
 
+### ✅ Member skills
+
+1. On the Members tab, each member's skills show as labels ("React 4"), visible to every member.
+2. **Who edits (D22):** the member themself ("Add your skills"), and the group's owners for anyone
+   ("Edit skills"). Admins can't edit other people's skills.
+3. Adding: type a skill (suggestions from the catalog) and pick a level 1–5 (D23). A name that
+   matches a catalog skill ignoring case reuses it; a new name is added to the catalog (D21).
+   Adding a skill the member already has changes its level.
+4. Limits (D24): 30 skills per member per group, names up to 40 characters.
+5. Skills belong to the membership: separate per group, hidden while the member is away and back
+   when they rejoin (D25), deleted with the group.
+
 ## Planned
-
-### 📋 Member skills
-
-1. Members maintain per-group skills: pick a `Skill` from the global catalog and set a `level`
-   1–5 (`GroupMemberSkill`).
 
 ### 📋 Task lifecycle
 

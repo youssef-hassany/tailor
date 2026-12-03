@@ -49,6 +49,7 @@ app/
     dashboard/page.tsx       Your groups (cards with role, visibility, member count)
     settings/profile/        Profile settings page + updateProfile server action
     groups/actions.ts        Server actions for groups, members, invites (thin; call lib/groups/service)
+    groups/skill-actions.ts  Server actions for member skills (call lib/skills/service)
     groups/new/, browse/     Create a group; browse and join public groups
     groups/[groupId]/        layout (header + tabs), overview, members (+ invites), settings (+ delete)
     invite/[token]/          Invite landing page with a Join button
@@ -61,13 +62,15 @@ components/
   app/                       user-avatar (image or initials), user-menu, profile-form, confirm-action
   auth/                      login-form, signup-form, oauth-buttons, auth-form-with-next (?next=)
   groups/                    group-form, group-badges, group-tabs, member-controls, invite-panel, join forms
+  skills/                    skill-chips, skills-editor (dialog: add, change level, remove)
   landing/                   navbar, mobile-nav, hero, hero-preview (static mock data), logo, ai-highlight
-  ui/                        shadcn primitives: button, input, label, sheet, alert-dialog, badge
+  ui/                        shadcn primitives: button, input, label, sheet, alert-dialog, badge, dialog
 lib/
   db.ts                      Shared pg Pool (`pool`) + Drizzle client (`db`)
   authz.ts                   requireUser(), requireMembership(); re-exports GROUP_ROLES, hasRole()
   groups/                    rules (pure permissions), schemas (Zod), service (transactional writes),
                              queries (reads), invites (token helpers)
+  skills/                    rules (who edits, levels, limits), schemas, service, queries
   safe-next.ts               safeNext(): only same-site paths for ?next= redirects
   action-state.ts, format.ts Form action state type; relativeTime()
   session.ts                 createSession, deleteSession, getCurrentUser
@@ -80,7 +83,7 @@ lib/
   upload-limits.ts           MAX_UPLOAD_BYTES (4 MB), shared by browser and server
   site-config.ts             Marketing copy and nav links
   utils.ts                   cn() helper
-db/schema/                   Drizzle table definitions (auth.ts, groups.ts; index.ts re-exports)
+db/schema/                   Drizzle table definitions (auth.ts, groups.ts, skills.ts; index.ts re-exports)
 db/migrations/               drizzle-kit migrations + meta/ snapshots
 drizzle.config.ts            drizzle-kit config (loads .env like Next.js)
 vitest.config.mts            Vitest config
@@ -97,6 +100,7 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): routing by s
 | `lib/groups/rules.ts` | Pure rules, unit-tested: role order `USER < ADMIN < OWNER` (`hasRole`), who may manage, delete, change roles, remove, leave; the last-owner rule (D8). |
 | `lib/groups/service.ts` | Every group write, each in a transaction that checks the actor's active membership. Membership changes lock the group row (`SELECT … FOR UPDATE`) so concurrent requests can't leave a group without an owner. Throws `GroupError` with a user-safe message; non-members get `NOT_FOUND`. |
 | `lib/groups/queries.ts` | Page reads: my groups, a group for a member (`cache`d per request), members, active invites, public groups, invite lookup. |
+| `lib/skills/service.ts` | Member skill writes in transactions: checks the actor (the member or an OWNER, D22), finds or creates the catalog skill ignoring case, adds or updates the level, and enforces the 30-skill limit while holding a lock on the membership row. |
 | `lib/safe-next.ts` | `safeNext()`: the `?next=` destination after sign-in, limited to paths on this site (no `//host`, `/\\host`, schemes or control characters); else `/dashboard`. |
 | `db/schema/` | Source of truth for table definitions; `npm run db:generate` turns changes into migrations. |
 | `lib/password.ts` | scrypt (N=2¹⁷, r=8, p=1, 64-byte key, 16-byte salt), stored as `salt:hash` hex; constant-time compare. |
@@ -119,7 +123,8 @@ Defined in `db/schema/` and created by `db/migrations/`. `0000_baseline` reprodu
 original hand-written schema and is idempotent, so it can be recorded on a database that already
 has these tables. `0001_users_timestamptz` converts the `users` timestamps, `0002_user_profile`
 adds the profile, `0003_groups` adds groups, memberships and invites, and `0004_drop_group_key`
-removes the dropped group key (D14).
+removes the dropped group key (D14). `0005_skills` adds the skill catalog and member skills;
+`0006_seed_skills` seeds the catalog.
 
 ```mermaid
 erDiagram
@@ -128,6 +133,8 @@ erDiagram
     USERS ||--o{ GROUP_MEMBERSHIPS : has
     GROUPS ||--o{ GROUP_MEMBERSHIPS : has
     GROUPS ||--o{ GROUP_INVITES : has
+    GROUP_MEMBERSHIPS ||--o{ GROUP_MEMBER_SKILLS : has
+    SKILLS ||--o{ GROUP_MEMBER_SKILLS : "used in"
     USERS {
         uuid id PK
         varchar username UK "3-50 chars"
@@ -177,6 +184,19 @@ erDiagram
         timestamptz revoked_at "nullable"
         timestamptz created_at
     }
+    SKILLS {
+        uuid id PK
+        varchar name UK "max 40; unique on lower(name)"
+        timestamptz created_at
+    }
+    GROUP_MEMBER_SKILLS {
+        uuid user_id PK, FK "with group_id -> membership, CASCADE"
+        uuid group_id PK, FK
+        uuid skill_id PK, FK "ON DELETE CASCADE"
+        smallint level "1-5"
+        timestamptz created_at
+        timestamptz updated_at
+    }
 ```
 
 ### Authentication and authorization rules (current)
@@ -201,6 +221,7 @@ erDiagram
   an ADMIN can switch members between USER and ADMIN and remove USERs/ADMINs, but can't create or
   touch OWNERs; an OWNER can do anything; a group never has zero owners; only OWNERs delete a group
   (typing its name). Leaving or removal sets `left_at`; rejoining reactivates the membership as USER.
+- **Member skills (D22):** the member themself and OWNERs edit them; every member can see them.
 - **Sign-in redirects:** `?next=` is honored only for same-site paths (`safeNext`).
 
 ### Environment variables
@@ -417,7 +438,7 @@ Column types above are conceptual; concrete SQL types are chosen in migrations. 
 
 ### Owner decisions (2026-12-03)
 
-D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before Phase 1 step 2 (suggested defaults accepted in each case).
+D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before Phase 1 step 2; D21–D25 before step 3 (suggested defaults accepted in each case, except where marked revised).
 
 | # | Decision |
 |---|---|
@@ -441,6 +462,11 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before P
 | D18 | **Group URLs** use the group's id (`/groups/{id}`), since group names are not unique. |
 | D19 | **Creating groups:** any signed-in user, no limit. |
 | D20 | **Leaving or removing** a member, and deleting a group, ask for confirmation first. |
+| D21 | **Skill catalog:** seeded with 47 common skills; typing a name that isn't there adds it. Names are unique ignoring case ("react" reuses "React"). No approval step. |
+| D22 | **Who edits a member's skills (owner's choice):** the member themself and the group's **owners**. Admins and other members can see them but not edit them. |
+| D23 | **Skill levels:** 1 Beginner, 2 Basic, 3 Comfortable, 4 Advanced, 5 Expert. |
+| D24 | **Limits:** at most 30 skills per member per group; skill names up to 40 characters. |
+| D25 | **Leaving keeps skills:** they stay with the inactive membership (hidden) and return if the member rejoins, like the qualification score. |
 
 ### Entity notes
 
@@ -451,7 +477,7 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before P
 | `User` | `id`; `username` unique | Profile: `nickname`, `profileImage`. Auth fields (`email`, `password_hash`, `email_verified`) and the `sessions` / `oauth_accounts` tables remain (D5). |
 | `Group` | `id` | `name`, `description`, `isPrivate`, `membersCanCreateTasks` (D9). |
 | `GroupMembership` | **PK `(userId, groupId)`** | Group-specific role `OWNER` / `ADMIN` / `USER`; optional `qualificationScore`. A user can belong to many groups with different roles. |
-| `Skill` | `name` unique | Global canonical catalog (React, TypeScript, PostgreSQL…). |
+| `Skill` | `name` unique ignoring case | Global canonical catalog (React, TypeScript, PostgreSQL…), D21. |
 | `GroupMemberSkill` | **PK `(userId, groupId, skillId)`** | Skill `level` for one membership. Skills belong to a membership, so a person's profile can differ per group. |
 | `Task` | `id`; FK `groupId`; **UNIQUE `(groupId, number)`** | Belongs to exactly one group. `createdByMembership` and `assignedToMembership` reference memberships of that group. `priority` and `difficulty` are independent. `needsAttention` flags tasks that need review (e.g. PR closed unmerged) in any status (D4). |
 | `TaskSkill` | **PK `(taskId, skillId)`** | Skills a task requires, with `minLevel`. Input to the assignment engine (D3). |
@@ -546,7 +572,7 @@ Automated status changes keep an audit trail and can be overridden manually.
 
 | # | Gap |
 |---|---|
-| 1 | No domain tables yet for skills, tasks, GitHub entities, webhook events (groups and memberships exist). |
+| 1 | No domain tables yet for tasks, GitHub entities, webhook events (groups, memberships and skills exist). |
 | 2 | GitHub is used only as an **OAuth App for login**. The target requires a **GitHub App** installed per group — different credentials and flow. |
 | 3 | No Gemini client or AI service code (`GEMINI_API_KEY` is set but unused). |
 | 4 | No background job / queue infrastructure. |

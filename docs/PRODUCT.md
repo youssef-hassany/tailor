@@ -55,7 +55,7 @@ People join through an invite link, or by joining a public group.
 | Accounts | Profile: nickname and profile photo upload (compressed, stored in Cloudflare R2; Google/GitHub picture used until you upload one) | ✅ |
 | App shell | Header with user menu (avatar, name, log out); dashboard lists your groups | ✅ |
 | Groups | Create groups (private or public), browse and join public groups, invite links (7 days, revocable), roles, qualification scores, remove/leave, settings, delete | ✅ |
-| Skills | Per-group member skill profiles with levels, from a shared skill catalog | 📋 |
+| Skills | Per-group member skills with levels 1–5, from a shared catalog anyone can add to; edited by the member and the group's owners | ✅ |
 | Tasks | Manual task creation, editing, status workflow, assignment | 📋 |
 | AI | Generate task proposals from a goal with Gemini, with review/approval | 📋 |
 | AI | Ranked, explained assignee recommendations, confirmed by an admin | 📋 |
@@ -97,7 +97,7 @@ People join through an invite link, or by joining a public group.
 
 ## Open product decisions
 
-Settled decisions are recorded as D1–D20 in [ARCHITECTURE.md](./ARCHITECTURE.md#owner-decisions-2026-12-03)
+Settled decisions are recorded as D1–D25 in [ARCHITECTURE.md](./ARCHITECTURE.md#owner-decisions-2026-12-03)
 (joining by invite link, group privacy, owners, task permissions, scales, statuses, leaving a group,
 profile images, invites, group deletion). Still unresolved:
 
