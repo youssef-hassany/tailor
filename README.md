@@ -65,7 +65,7 @@ ORM, Zod, Vitest.
 | `npm run start` | Serve the production build |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | Type-check |
-| `npm test` | Run tests (`npm run test:watch` to watch) |
+| `npm test` | Run tests (`npm run test:watch` to watch). Set `TEST_DATABASE_URL` to a disposable, migrated database to also run the `*.db.test.ts` tests. |
 | `npm run db:generate -- --name <change>` | Generate a migration from `db/schema/` changes |
 | `npm run db:migrate` | Apply migrations |
 | `npm run db:studio` | Browse the database |

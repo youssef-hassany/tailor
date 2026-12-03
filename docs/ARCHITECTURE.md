@@ -42,12 +42,15 @@ app/
     layout.tsx               Centered auth layout with logo
     login/page.tsx, signup/page.tsx
   (app)/
+    layout.tsx               App shell: header with logo + user menu (in its own <Suspense>)
     loading.tsx              Suspense boundary for every authenticated page
-    dashboard/page.tsx       Authenticated placeholder
+    dashboard/page.tsx       Welcome page (placeholder until groups exist)
+    settings/profile/        Profile settings page + updateProfile server action
   api/auth/[provider]/
     route.ts                 GET → start OAuth (google | github)
     callback/route.ts        GET → finish OAuth, create session
 components/
+  app/                       user-avatar (image or initials), user-menu, profile-form
   auth/                      login-form, signup-form (client, useActionState), oauth-buttons
   landing/                   navbar, mobile-nav, hero, hero-preview (static mock data), logo, ai-highlight
   ui/                        shadcn primitives: button, input, label, sheet
@@ -57,6 +60,7 @@ lib/
   session.ts                 createSession, deleteSession, getCurrentUser
   oauth.ts                   Provider config, code exchange, profile fetch, account linking
   password.ts                hashPassword / verifyPassword (scrypt)
+  profile.ts                 Profile validation (Zod), provider-profile mapping, displayName, initials
   site-config.ts             Marketing copy and nav links
   utils.ts                   cn() helper
 db/schema/                   Drizzle table definitions (auth.ts; index.ts re-exports)
@@ -78,8 +82,11 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /da
 | `lib/session.ts` | Issues a random 32-byte token; stores only its SHA-256 in `sessions`; httpOnly, `SameSite=Lax` cookie `session`, 30-day expiry. `getCurrentUser()` is wrapped in React `cache()` (one query per request). |
 | `lib/oauth.ts` | Builds authorize URLs, exchanges codes, fetches profiles, and `findOrCreateOAuthUser` (transactional account linking). |
 | `app/(auth)/actions.ts` | Sign-up validation and insert, login with timing equalization, logout. |
+| `lib/profile.ts` | `profileSchema` (nickname ≤ 50 chars; image must be an `https` URL ≤ 2048 chars; blanks become `null`), `profileFromProvider` (maps Google/GitHub name and picture, dropping invalid values), `displayName` (nickname, else username), `initials`. |
+| `app/(app)/settings/profile/actions.ts` | `updateProfile`: `requireUser`, Zod validation, Drizzle update, `refresh()`. The first code that writes through Drizzle. |
+| `components/app/user-avatar.tsx` | Avatar with initials fallback. Images are user-supplied URLs, so they use `next/image` with `unoptimized` and `referrerPolicy="no-referrer"`: the browser loads them directly and the server never fetches them. |
 | `app/api/auth/[provider]/*` | OAuth start (sets `oauth_state` cookie, 10 min) and callback (verifies state). |
-| `proxy.ts` | Redirects `/dashboard/*` to `/login` if **no** `session` cookie. Presence check only; real validation happens in `getCurrentUser()`. |
+| `proxy.ts` | Redirects `/dashboard/*` and `/settings/*` to `/login` if **no** `session` cookie. Presence check only; real validation happens in `getCurrentUser()`. |
 | `components/landing/*` | Marketing UI. `hero-preview.tsx` is a static mock, not real data. |
 
 ### Current database schema
@@ -98,6 +105,8 @@ erDiagram
         varchar email UK "lower-cased, max 100"
         varchar password_hash "nullable (OAuth-only users)"
         boolean email_verified
+        varchar nickname "nullable, max 50"
+        text profile_image "nullable, https URL"
         timestamptz created_at
         timestamptz updated_at "set on update by Drizzle"
     }
@@ -126,6 +135,9 @@ erDiagram
   3. If a local user with that email exists but is **unverified**, their `password_hash` is cleared
      and the account is marked verified (prevents pre-registration takeover).
   4. Otherwise a new user is created with username `<sanitized>-<6 hex>`.
+  5. Profile: a new user gets the provider's name as `nickname` and picture as `profile_image`. When
+     a provider is linked to an existing user, only empty profile fields are filled. Later sign-ins
+     never change the profile.
 - No OAuth access tokens are stored.
 - **Authorization:** only "logged in or not". No roles or group checks exist yet.
 
@@ -466,15 +478,14 @@ Automated status changes keep an audit trail and can be overridden manually.
 | # | Gap |
 |---|---|
 | 1 | No domain tables: groups, memberships, skills, tasks, GitHub entities, webhook events. |
-| 2 | `users` lacks `nickname` and `profileImage`. |
-| 3 | GitHub is used only as an **OAuth App for login**. The target requires a **GitHub App** installed per group — different credentials and flow. |
-| 4 | No Gemini client or AI service code (`GEMINI_API_KEY` is set but unused). |
-| 5 | No background job / queue infrastructure. |
-| 6 | No module boundaries yet; legacy auth SQL is inline in `lib/` and server actions (raw `pool`, not Drizzle). |
-| 7 | Authorization covers "signed in" (`requireUser`) and role ordering (`hasRole`) only; group membership checks need the Phase 1 tables. |
-| 8 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
-| 9 | Expired sessions are never cleaned up. |
-| 10 | Landing nav links `#features` and `#how-it-works` have no matching sections. |
+| 2 | GitHub is used only as an **OAuth App for login**. The target requires a **GitHub App** installed per group — different credentials and flow. |
+| 3 | No Gemini client or AI service code (`GEMINI_API_KEY` is set but unused). |
+| 4 | No background job / queue infrastructure. |
+| 5 | No module boundaries yet; legacy auth SQL is inline in `lib/` and server actions (raw `pool`, not Drizzle). |
+| 6 | Authorization covers "signed in" (`requireUser`) and role ordering (`hasRole`) only; group membership checks need the Phase 1 tables. |
+| 7 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
+| 8 | Expired sessions are never cleaned up. |
+| 9 | Landing nav links `#features` and `#how-it-works` have no matching sections. |
 
 ### Gaps inside the target design (need owner input)
 

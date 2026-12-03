@@ -56,12 +56,26 @@ Account linking inside `findOrCreateOAuthUser`:
 3. A user with that email exists → link. If that user was unverified, clear its password and mark it
    verified.
 4. No user → create `<sanitized-name>-<6 hex>` with `email_verified = true`, then link.
+5. Profile → a new user gets the provider's name and picture as nickname and profile image. Linking
+   to an existing user fills only empty profile fields. Invalid values (e.g. a non-https picture)
+   are dropped, never failing the sign-in.
 
 Any failure redirects to `/login?error=oauth`. The access token is discarded after the profile fetch.
 
+### ✅ Edit profile
+
+`/settings/profile` → `updateProfile` in `app/(app)/settings/profile/actions.ts`
+
+1. `requireUser()`.
+2. Validate with `profileSchema`: nickname trimmed, ≤ 50 chars; image URL must be `https`,
+   ≤ 2048 chars. Empty fields clear the value (the app then shows the username / initials).
+3. Errors are shown under each field; nothing is saved.
+4. Otherwise update `users` through Drizzle (`updated_at` is set automatically) and `refresh()`
+   so the header shows the new name and picture.
+
 ### ✅ Session check and logout
 
-- `proxy.ts` redirects `/dashboard/*` to `/login` if the `session` cookie is **absent**.
+- `proxy.ts` redirects `/dashboard/*` and `/settings/*` to `/login` if the `session` cookie is **absent**.
 - Pages call `getCurrentUser()`: SHA-256 of the cookie → `sessions` row with `expires_at > now()`
   joined to `users`. `null` → redirect to `/login`.
 - `logout` deletes the `sessions` row and the cookie, then redirects to `/login`.
@@ -72,18 +86,17 @@ Any failure redirects to `/login?error=oauth`. The access token is discarded aft
 
 ### 📋 Group and membership management
 
-1. A user maintains a profile (`nickname`, `profileImage`).
-2. An authenticated user creates a group (`name`, `description`, `isPrivate`) and becomes its
+1. An authenticated user creates a group (`name`, `description`, `isPrivate`) and becomes its
    `OWNER`.
-3. Members join through an **invite link** (an expiring token created by an `ADMIN`/`OWNER`), or
+2. Members join through an **invite link** (an expiring token created by an `ADMIN`/`OWNER`), or
    by joining a **public** group (`isPrivate = false`) from the browse list. They receive a
    `GroupMembership` with a role (`OWNER` / `ADMIN` / `USER`, new members start as `USER`) and an
    optional `qualificationScore` (0–100, set by admins).
-4. Members maintain per-group skills: pick a `Skill` from the global catalog and set a `level`
+3. Members maintain per-group skills: pick a `Skill` from the global catalog and set a `level`
    1–5 (`GroupMemberSkill`).
-5. Every group-scoped action first resolves the caller's membership and checks the role.
-6. A group always keeps at least one `OWNER`; the last owner cannot leave or be demoted.
-7. **Leaving:** the membership is deactivated, not deleted. The member's assigned tasks are
+4. Every group-scoped action first resolves the caller's membership and checks the role.
+5. A group always keeps at least one `OWNER`; the last owner cannot leave or be demoted.
+6. **Leaving:** the membership is deactivated, not deleted. The member's assigned tasks are
    unassigned, and those in `ASSIGNED` go back to `TODO`.
 
 ### 📋 Task lifecycle

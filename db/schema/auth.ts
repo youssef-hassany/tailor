@@ -22,6 +22,9 @@ export const users = pgTable("users", {
   // Null for OAuth-only accounts.
   passwordHash: varchar("password_hash", { length: 255 }),
   emailVerified: boolean("email_verified").notNull().default(false),
+  // Profile (decision D15: the image is a URL, not an upload).
+  nickname: varchar("nickname", { length: 50 }),
+  profileImage: text("profile_image"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),

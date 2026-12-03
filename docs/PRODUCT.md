@@ -52,8 +52,8 @@ People join through an invite link, or by joining a public group.
 | Accounts | Sign in with Google | ✅ |
 | Accounts | Sign in with GitHub (OAuth login only — not the repository integration) | ✅ |
 | Accounts | Email verification for password accounts | 📋 (not specified) |
-| Accounts | Profile: nickname, profile image | 📋 |
-| App shell | Authenticated dashboard | 🚧 placeholder ("Hi {username}" + log out) |
+| Accounts | Profile: nickname, profile image URL (pre-filled from Google/GitHub) | ✅ |
+| App shell | Header with user menu (avatar, name, log out) and a welcome dashboard | 🚧 dashboard is a placeholder until groups exist |
 | Groups | Create groups (private or not), invite members, manage roles | 📋 |
 | Skills | Per-group member skill profiles with levels, from a shared skill catalog | 📋 |
 | Tasks | Manual task creation, editing, status workflow, assignment | 📋 |

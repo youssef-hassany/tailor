@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { pool } from "@/lib/db";
+import { profileFromProvider } from "@/lib/profile";
 
 export type Provider = "google" | "github";
 export const isProvider = (p: string): p is Provider =>
@@ -10,6 +11,8 @@ type Profile = {
   email: string | null;
   emailVerified: boolean;
   username: string;
+  name: string | null; // display name from the provider -> nickname
+  imageUrl: string | null; // avatar from the provider -> profile image
 };
 
 const config = {
@@ -85,6 +88,8 @@ export async function getProfile(
       email: p.email ?? null,
       emailVerified: p.email_verified === true,
       username: (p.email ?? "user").split("@")[0],
+      name: typeof p.name === "string" ? p.name : null,
+      imageUrl: typeof p.picture === "string" ? p.picture : null,
     };
   }
 
@@ -101,6 +106,8 @@ export async function getProfile(
     email: primary?.email ?? null,
     emailVerified: !!primary,
     username: user.login,
+    name: typeof user.name === "string" ? user.name : null,
+    imageUrl: typeof user.avatar_url === "string" ? user.avatar_url : null,
   };
 }
 
@@ -118,6 +125,7 @@ export async function findOrCreateOAuthUser(
   if (!profile.email || !profile.emailVerified)
     throw new Error("No verified email");
   const email = profile.email.toLowerCase();
+  const { nickname, profileImage } = profileFromProvider(profile);
 
   const client = await pool.connect();
   try {
@@ -139,13 +147,23 @@ export async function findOrCreateOAuthUser(
           [userId],
         );
       }
+      // First link of this provider: fill profile fields the user hasn't set.
+      await client.query(
+        `UPDATE users
+            SET nickname = COALESCE(nickname, $2),
+                profile_image = COALESCE(profile_image, $3),
+                updated_at = now()
+          WHERE id = $1 AND (nickname IS NULL OR profile_image IS NULL)`,
+        [userId, nickname, profileImage],
+      );
     } else {
       const base =
         profile.username.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40) || "user";
       const username = `${base}-${randomBytes(3).toString("hex")}`;
       const created = await client.query(
-        "INSERT INTO users (username, email, email_verified) VALUES ($1, $2, true) RETURNING id",
-        [username, email],
+        `INSERT INTO users (username, email, email_verified, nickname, profile_image)
+         VALUES ($1, $2, true, $3, $4) RETURNING id`,
+        [username, email, nickname, profileImage],
       );
       userId = created.rows[0].id;
     }
