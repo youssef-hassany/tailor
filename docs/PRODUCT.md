@@ -53,8 +53,8 @@ People join through an invite link, or by joining a public group.
 | Accounts | Sign in with GitHub (OAuth login only — not the repository integration) | ✅ |
 | Accounts | Email verification for password accounts | 📋 (not specified) |
 | Accounts | Profile: nickname and profile photo upload (compressed, stored in Cloudflare R2; Google/GitHub picture used until you upload one) | ✅ |
-| App shell | Header with user menu (avatar, name, log out) and a welcome dashboard | 🚧 dashboard is a placeholder until groups exist |
-| Groups | Create groups (private or not), invite members, manage roles | 📋 |
+| App shell | Header with user menu (avatar, name, log out); dashboard lists your groups | ✅ |
+| Groups | Create groups (private or public), browse and join public groups, invite links (7 days, revocable), roles, qualification scores, remove/leave, settings, delete | ✅ |
 | Skills | Per-group member skill profiles with levels, from a shared skill catalog | 📋 |
 | Tasks | Manual task creation, editing, status workflow, assignment | 📋 |
 | AI | Generate task proposals from a goal with Gemini, with review/approval | 📋 |

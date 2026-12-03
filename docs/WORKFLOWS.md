@@ -17,7 +17,8 @@ yet decided.
    password 8–128 chars.
 2. Hash the password with scrypt (`lib/password.ts`).
 3. `INSERT INTO users`. A unique violation (`23505`) → "Username or email is already taken."
-4. `createSession(userId)` → redirect to `/dashboard`.
+4. `createSession(userId)` → redirect to `safeNext(next)`: the page the visitor came from (e.g. an
+   invite link), else `/dashboard`.
 
 The account is created with `email_verified = false`; there is no verification step yet.
 
@@ -28,7 +29,7 @@ The account is created with `email_verified = false`; there is no verification s
 1. Look up the user by lower-cased email.
 2. If no user or no password hash (OAuth-only account): hash anyway (timing equalization) and return
    the generic "Invalid email or password."
-3. Verify scrypt hash (constant-time). On success, `createSession` → `/dashboard`.
+3. Verify scrypt hash (constant-time). On success, `createSession` → `safeNext(next)` (else `/dashboard`).
 
 ### ✅ OAuth login (Google / GitHub)
 
@@ -46,7 +47,7 @@ sequenceDiagram
     T->>P: Exchange code for access token
     T->>P: Fetch profile (+ /user/emails for GitHub)
     T->>T: findOrCreateOAuthUser (transaction)
-    T->>B: Set session cookie, redirect /dashboard
+    T->>B: Set session cookie, redirect to oauth_next (else /dashboard)
 ```
 
 Account linking inside `findOrCreateOAuthUser`:
@@ -104,8 +105,8 @@ sequenceDiagram
 ### ✅ Session check and logout
 
 - `proxy.ts` routes by the **presence** of the `session` cookie: signed-in visitors to `/` go to
-  `/dashboard`; signed-out visitors see the landing page at `/`, and are sent from `/dashboard/*`
-  and `/settings/*` to `/login`.
+  `/dashboard`; signed-out visitors see the landing page at `/`, and are sent from `/dashboard/*`,
+  `/settings/*`, `/groups/*` and `/invite/*` to `/login?next=<that page>`.
 - Pages call `getCurrentUser()`: SHA-256 of the cookie → `sessions` row with `expires_at > now()`
   joined to `users`. `null` → redirect to `/login`.
 - **Stale cookie** (present but no valid session, e.g. the session was deleted): `requireUser()`
@@ -116,22 +117,35 @@ sequenceDiagram
 
 ---
 
+### ✅ Groups and memberships
+
+1. **Create** (`/groups/new`, any signed-in user, D19): name, optional description, private or
+   public. The creator becomes `OWNER`.
+2. **Join by invite link** (D6, D16): an `ADMIN`/`OWNER` creates a link on the Members tab. The token
+   is shown once (only its SHA-256 is stored), lasts 7 days, works any number of times, and can be
+   revoked. Opening `/invite/{token}` signed out goes to `/login?next=/invite/{token}` and back.
+   The page shows the group; joining needs a click on **Join** (link previews never join).
+3. **Join a public group** (D7) from `/groups/browse`. Private groups never appear there and can't be
+   joined by id.
+4. New and returning members join as `USER`. Rejoining reactivates the old membership (role reset
+   to `USER`, qualification score kept).
+5. **Manage members** (Members tab): admins/owners change roles, set a qualification score (0–100,
+   visible to admins only) and remove members; permissions as in ARCHITECTURE "Authentication and
+   authorization rules". A group always keeps at least one `OWNER` (D8): the last owner can't
+   leave or be demoted, even under concurrent requests (the group row is locked).
+6. **Leave / remove** (D13, D20): after confirmation, the membership is deactivated (`left_at`),
+   not deleted. 📋 Unassigning the member's tasks comes with tasks (step 4).
+7. **Settings** (admins/owners): name, description, visibility. **Delete** (D17): owners only,
+   after typing the group's name; cascades memberships and invites.
+8. Every group page calls `requireMembership`; non-members get "not found". Every write goes through
+   `lib/groups/service.ts`, which re-checks membership and role in its transaction.
+
 ## Planned
 
-### 📋 Group and membership management
+### 📋 Member skills
 
-1. An authenticated user creates a group (`name`, `description`, `isPrivate`) and becomes its
-   `OWNER`.
-2. Members join through an **invite link** (an expiring token created by an `ADMIN`/`OWNER`), or
-   by joining a **public** group (`isPrivate = false`) from the browse list. They receive a
-   `GroupMembership` with a role (`OWNER` / `ADMIN` / `USER`, new members start as `USER`) and an
-   optional `qualificationScore` (0–100, set by admins).
-3. Members maintain per-group skills: pick a `Skill` from the global catalog and set a `level`
+1. Members maintain per-group skills: pick a `Skill` from the global catalog and set a `level`
    1–5 (`GroupMemberSkill`).
-4. Every group-scoped action first resolves the caller's membership and checks the role.
-5. A group always keeps at least one `OWNER`; the last owner cannot leave or be demoted.
-6. **Leaving:** the membership is deactivated, not deleted. The member's assigned tasks are
-   unassigned, and those in `ASSIGNED` go back to `TODO`.
 
 ### 📋 Task lifecycle
 

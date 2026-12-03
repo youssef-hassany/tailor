@@ -46,20 +46,30 @@ app/
   (app)/
     layout.tsx               App shell: header with logo + user menu (in its own <Suspense>)
     loading.tsx              Suspense boundary for every authenticated page
-    dashboard/page.tsx       Welcome page (placeholder until groups exist)
+    dashboard/page.tsx       Your groups (cards with role, visibility, member count)
     settings/profile/        Profile settings page + updateProfile server action
+    groups/actions.ts        Server actions for groups, members, invites (thin; call lib/groups/service)
+    groups/new/, browse/     Create a group; browse and join public groups
+    groups/[groupId]/        layout (header + tabs), overview, members (+ invites), settings (+ delete)
+    invite/[token]/          Invite landing page with a Join button
+  not-found.tsx              404 page (also for groups you aren't a member of)
   api/auth/[provider]/
-    route.ts                 GET → start OAuth (google | github)
+    route.ts                 GET → start OAuth (google | github); keeps ?next= in a cookie
     callback/route.ts        GET → finish OAuth, create session
   api/session/expired/route.ts  GET → delete a stale session cookie, go to /login
 components/
-  app/                       user-avatar (image or initials), user-menu, profile-form
-  auth/                      login-form, signup-form (client, useActionState), oauth-buttons
+  app/                       user-avatar (image or initials), user-menu, profile-form, confirm-action
+  auth/                      login-form, signup-form, oauth-buttons, auth-form-with-next (?next=)
+  groups/                    group-form, group-badges, group-tabs, member-controls, invite-panel, join forms
   landing/                   navbar, mobile-nav, hero, hero-preview (static mock data), logo, ai-highlight
-  ui/                        shadcn primitives: button, input, label, sheet
+  ui/                        shadcn primitives: button, input, label, sheet, alert-dialog, badge
 lib/
   db.ts                      Shared pg Pool (`pool`) + Drizzle client (`db`)
-  authz.ts                   requireUser(), GROUP_ROLES, hasRole()
+  authz.ts                   requireUser(), requireMembership(); re-exports GROUP_ROLES, hasRole()
+  groups/                    rules (pure permissions), schemas (Zod), service (transactional writes),
+                             queries (reads), invites (token helpers)
+  safe-next.ts               safeNext(): only same-site paths for ?next= redirects
+  action-state.ts, format.ts Form action state type; relativeTime()
   session.ts                 createSession, deleteSession, getCurrentUser
   oauth.ts                   Provider config, code exchange, profile fetch, account linking
   password.ts                hashPassword / verifyPassword (scrypt)
@@ -70,7 +80,7 @@ lib/
   upload-limits.ts           MAX_UPLOAD_BYTES (4 MB), shared by browser and server
   site-config.ts             Marketing copy and nav links
   utils.ts                   cn() helper
-db/schema/                   Drizzle table definitions (auth.ts; index.ts re-exports)
+db/schema/                   Drizzle table definitions (auth.ts, groups.ts; index.ts re-exports)
 db/migrations/               drizzle-kit migrations + meta/ snapshots
 drizzle.config.ts            drizzle-kit config (loads .env like Next.js)
 vitest.config.mts            Vitest config
@@ -83,7 +93,11 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): routing by s
 | Module | Responsibility |
 |---|---|
 | `lib/db.ts` | One shared connection pool. `db` (Drizzle, typed with `db/schema`) for new code; `pool` for the legacy raw-SQL auth queries. |
-| `lib/authz.ts` | `requireUser()` (current user; otherwise redirect to `/login`, or to `/api/session/expired` when a stale cookie is present) and the group role order `USER < ADMIN < OWNER` with `hasRole()`. `requireMembership()` comes with the memberships table in Phase 1. |
+| `lib/authz.ts` | `requireUser()` (current user; otherwise redirect to `/login`, or to `/api/session/expired` when a stale cookie is present). `requireMembership(groupId, minRole)`: the user and their group if they are an active member with at least `minRole`, otherwise `notFound()`, so private groups can't be told apart from missing ones. For pages; writes are re-checked in the service. |
+| `lib/groups/rules.ts` | Pure rules, unit-tested: role order `USER < ADMIN < OWNER` (`hasRole`), who may manage, delete, change roles, remove, leave; the last-owner rule (D8). |
+| `lib/groups/service.ts` | Every group write, each in a transaction that checks the actor's active membership. Membership changes lock the group row (`SELECT … FOR UPDATE`) so concurrent requests can't leave a group without an owner. Throws `GroupError` with a user-safe message; non-members get `NOT_FOUND`. |
+| `lib/groups/queries.ts` | Page reads: my groups, a group for a member (`cache`d per request), members, active invites, public groups, invite lookup. |
+| `lib/safe-next.ts` | `safeNext()`: the `?next=` destination after sign-in, limited to paths on this site (no `//host`, `/\\host`, schemes or control characters); else `/dashboard`. |
 | `db/schema/` | Source of truth for table definitions; `npm run db:generate` turns changes into migrations. |
 | `lib/password.ts` | scrypt (N=2¹⁷, r=8, p=1, 64-byte key, 16-byte salt), stored as `salt:hash` hex; constant-time compare. |
 | `lib/session.ts` | Issues a random 32-byte token; stores only its SHA-256 in `sessions`; httpOnly, `SameSite=Lax` cookie `session`, 30-day expiry. `getCurrentUser()` is wrapped in React `cache()` (one query per request). |
@@ -95,20 +109,25 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): routing by s
 | `lib/storage.ts` | R2 over the S3 API (lazy client, `region: "auto"`). Objects are written with `Cache-Control: public, max-age=31536000, immutable`, safe because every upload gets a new key. Server-only: credentials never reach the browser. |
 | `app/(app)/settings/profile/actions.ts` | `updateProfile`: `requireUser`, Zod validation, then (if a file was sent) process and upload the new avatar **before** saving, so a failure changes nothing; update `users` via Drizzle (deleting the new object if that fails); delete the previous avatar only if it was our own upload for this user; `refresh()`. |
 | `components/app/user-avatar.tsx` | Avatar with initials fallback (also when the image fails to load). Uses `next/image` with `unoptimized` and `referrerPolicy="no-referrer"`: the browser loads R2 and provider pictures directly; the Next.js server never fetches image URLs. |
-| `app/api/auth/[provider]/*` | OAuth start (sets `oauth_state` cookie, 10 min) and callback (verifies state). |
-| `proxy.ts` | Routing by sign-in state: `/` → `/dashboard` when a `session` cookie exists (otherwise the landing page); `/dashboard/*` and `/settings/*` → `/login` when it doesn't. Presence check only; real validation happens in `getCurrentUser()`. |
+| `app/api/auth/[provider]/*` | OAuth start (sets `oauth_state` and, when given, `oauth_next` cookies, 10 min) and callback (verifies state, redirects to `safeNext(oauth_next)`). |
+| `proxy.ts` | Routing by sign-in state: `/` → `/dashboard` when a `session` cookie exists (otherwise the landing page); `/dashboard/*`, `/settings/*`, `/groups/*`, `/invite/*` → `/login?next=<page>` when it doesn't. Presence check only; real validation happens in `getCurrentUser()`. |
 | `components/landing/*` | Marketing UI. `hero-preview.tsx` is a static mock, not real data. |
 
 ### Current database schema
 
-Defined in `db/schema/auth.ts` and created by `db/migrations/`. `0000_baseline` reproduces the
+Defined in `db/schema/` and created by `db/migrations/`. `0000_baseline` reproduces the
 original hand-written schema and is idempotent, so it can be recorded on a database that already
-has these tables. `0001_users_timestamptz` converts the `users` timestamps.
+has these tables. `0001_users_timestamptz` converts the `users` timestamps, `0002_user_profile`
+adds the profile, `0003_groups` adds groups, memberships and invites, and `0004_drop_group_key`
+removes the dropped group key (D14).
 
 ```mermaid
 erDiagram
     USERS ||--o{ SESSIONS : has
     USERS ||--o{ OAUTH_ACCOUNTS : links
+    USERS ||--o{ GROUP_MEMBERSHIPS : has
+    GROUPS ||--o{ GROUP_MEMBERSHIPS : has
+    GROUPS ||--o{ GROUP_INVITES : has
     USERS {
         uuid id PK
         varchar username UK "3-50 chars"
@@ -132,6 +151,32 @@ erDiagram
         uuid user_id FK "ON DELETE CASCADE"
         timestamptz created_at
     }
+    GROUPS {
+        uuid id PK
+        varchar name "1-100 chars, not blank"
+        text description "nullable"
+        boolean is_private "default true (D7)"
+        boolean members_can_create_tasks "default false (D9), used from step 4"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    GROUP_MEMBERSHIPS {
+        uuid user_id PK, FK "ON DELETE CASCADE"
+        uuid group_id PK, FK "ON DELETE CASCADE"
+        enum role "group_role: USER | ADMIN | OWNER"
+        smallint qualification_score "nullable, 0-100"
+        timestamptz joined_at
+        timestamptz left_at "nullable; active = NULL (D13)"
+    }
+    GROUP_INVITES {
+        uuid id PK
+        uuid group_id FK "ON DELETE CASCADE"
+        text token_hash UK "sha256 of the link token (D16)"
+        uuid created_by FK "nullable, ON DELETE SET NULL"
+        timestamptz expires_at "created + 7 days"
+        timestamptz revoked_at "nullable"
+        timestamptz created_at
+    }
 ```
 
 ### Authentication and authorization rules (current)
@@ -149,7 +194,14 @@ erDiagram
      a provider is linked to an existing user, only empty profile fields are filled. Later sign-ins
      never change the profile.
 - No OAuth access tokens are stored.
-- **Authorization:** only "logged in or not". No roles or group checks exist yet.
+- **Authorization:** pages call `requireUser()` or `requireMembership(groupId, minRole)`; every
+  group write goes through `lib/groups/service.ts`, which re-checks the actor's active membership
+  and role (rules in `lib/groups/rules.ts`). Non-members get "not found".
+- **Group rules (D6–D8, D13, D16–D20):** ADMIN/OWNER manage settings, invites, scores and members;
+  an ADMIN can switch members between USER and ADMIN and remove USERs/ADMINs, but can't create or
+  touch OWNERs; an OWNER can do anything; a group never has zero owners; only OWNERs delete a group
+  (typing its name). Leaving or removal sets `left_at`; rejoining reactivates the membership as USER.
+- **Sign-in redirects:** `?next=` is honored only for same-site paths (`safeNext`).
 
 ### Environment variables
 
@@ -494,12 +546,12 @@ Automated status changes keep an audit trail and can be overridden manually.
 
 | # | Gap |
 |---|---|
-| 1 | No domain tables: groups, memberships, skills, tasks, GitHub entities, webhook events. |
+| 1 | No domain tables yet for skills, tasks, GitHub entities, webhook events (groups and memberships exist). |
 | 2 | GitHub is used only as an **OAuth App for login**. The target requires a **GitHub App** installed per group — different credentials and flow. |
 | 3 | No Gemini client or AI service code (`GEMINI_API_KEY` is set but unused). |
 | 4 | No background job / queue infrastructure. |
 | 5 | No module boundaries yet; legacy auth SQL is inline in `lib/` and server actions (raw `pool`, not Drizzle). |
-| 6 | Authorization covers "signed in" (`requireUser`) and role ordering (`hasRole`) only; group membership checks need the Phase 1 tables. |
+| 6 | Leaving or removal doesn't unassign tasks yet (D13); that comes with the tasks table in step 4. |
 | 7 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
 | 8 | Expired sessions are never cleaned up. |
 | 9 | Landing nav links `#features` and `#how-it-works` have no matching sections. |
