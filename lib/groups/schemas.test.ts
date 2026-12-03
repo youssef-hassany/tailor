@@ -25,12 +25,14 @@ describe("createGroupSchema", () => {
     );
   });
 
-  it("uses the same fields for settings", () => {
-    expect(updateGroupSchema.parse({ name: "A", description: "", isPrivate: "on" })).toEqual({
-      name: "A",
-      description: null,
-      isPrivate: true,
-    });
+  it("adds the members-can-create-tasks switch for settings", () => {
+    expect(
+      updateGroupSchema.parse({ name: "A", description: "", isPrivate: "on", membersCanCreateTasks: "on" }),
+    ).toEqual({ name: "A", description: null, isPrivate: true, membersCanCreateTasks: true });
+    expect(
+      updateGroupSchema.parse({ name: "A", description: "", isPrivate: null, membersCanCreateTasks: null })
+        .membersCanCreateTasks,
+    ).toBe(false);
   });
 });
 

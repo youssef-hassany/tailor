@@ -173,13 +173,13 @@ describe.skipIf(!url)("group services (database)", () => {
     const g = await newGroup(owner);
     await svc.acceptInvite(member, (await svc.createInvite(owner, g)).token);
 
-    const input = { name: "Renamed", description: "x", isPrivate: false };
+    const input = { name: "Renamed", description: "x", isPrivate: false, membersCanCreateTasks: true };
     await expect(svc.updateGroup(member, g, input)).rejects.toThrow(/Only admins and owners/);
     await expect(svc.setQualificationScore(member, g, owner, 50)).rejects.toThrow(/Only admins and owners/);
 
     await svc.updateGroup(owner, g, input);
     const after = await q.getGroupForMember(g, owner);
-    expect(after).toMatchObject({ name: "Renamed", description: "x", isPrivate: false });
+    expect(after).toMatchObject({ name: "Renamed", description: "x", isPrivate: false, membersCanCreateTasks: true });
   });
 
   it("lets the only member delete the group instead of leaving, unless someone joined (D26)", async () => {

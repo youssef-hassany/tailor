@@ -1,5 +1,5 @@
-import { and, count, eq, isNotNull, isNull, sql } from "drizzle-orm";
-import { groupInvites, groupMemberships, groups } from "@/db/schema";
+import { and, count, eq, inArray, isNotNull, isNull, not, sql } from "drizzle-orm";
+import { groupInvites, groupMemberships, groups, tasks } from "@/db/schema";
 import { db } from "@/lib/db";
 import {
   hashInviteToken,
@@ -127,6 +127,7 @@ export async function updateGroup(userId: string, groupId: string, input: Update
         name: input.name,
         description: input.description,
         isPrivate: input.isPrivate,
+        membersCanCreateTasks: input.membersCanCreateTasks,
       })
       .where(eq(groups.id, groupId));
   });
@@ -222,8 +223,18 @@ async function deactivate(tx: Tx, groupId: string, memberId: string) {
     .update(groupMemberships)
     .set({ leftAt: sql`now()` })
     .where(and(eq(groupMemberships.groupId, groupId), eq(groupMemberships.userId, memberId)));
-  // D13: from Phase 1 step 4, also unassign this member's tasks here, moving
-  // ASSIGNED tasks back to TODO.
+  // D13/D29: unassign their unfinished tasks and send them back to To do.
+  // Done and Cancelled tasks keep the assignee as work history.
+  await tx
+    .update(tasks)
+    .set({ assignedTo: null, status: "TODO" })
+    .where(
+      and(
+        eq(tasks.groupId, groupId),
+        eq(tasks.assignedTo, memberId),
+        not(inArray(tasks.status, ["DONE", "CANCELLED"])),
+      ),
+    );
 }
 
 export async function removeMember(userId: string, groupId: string, targetUserId: string) {

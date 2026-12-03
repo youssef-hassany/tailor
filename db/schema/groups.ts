@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   index,
+  integer,
   pgEnum,
   pgTable,
   primaryKey,
@@ -29,6 +30,8 @@ export const groups = pgTable(
     membersCanCreateTasks: boolean("members_can_create_tasks")
       .notNull()
       .default(false),
+    // D2: the last task number handed out in this group (see tasks.number).
+    lastTaskNumber: integer("last_task_number").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
