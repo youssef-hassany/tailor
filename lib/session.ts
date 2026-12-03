@@ -2,8 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { pool } from "@/lib/db";
-
-const COOKIE = "session";
+import { SESSION_COOKIE as COOKIE } from "@/lib/session-cookie";
 const DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -34,16 +33,24 @@ export async function deleteSession() {
   store.delete(COOKIE);
 }
 
+export type CurrentUser = {
+  id: string;
+  username: string;
+  email: string;
+  nickname: string | null;
+  profileImage: string | null;
+};
+
 // cache() dedupes the query within a single request
-export const getCurrentUser = cache(async () => {
+export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
 
   const { rows } = await pool.query(
-    `SELECT u.id, u.username, u.email
+    `SELECT u.id, u.username, u.email, u.nickname, u.profile_image AS "profileImage"
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.id = $1 AND s.expires_at > now()`,
     [sha256(token)],
   );
-  return (rows[0] as { id: string; username: string; email: string }) ?? null;
+  return (rows[0] as CurrentUser) ?? null;
 });

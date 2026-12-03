@@ -39,8 +39,9 @@ On top of that, Tailor:
 | `ADMIN` | Manages tasks, AI generation, assignment, and the GitHub integration. |
 | `USER` | Regular member. |
 
-The same person can hold different roles in different groups. The exact permission matrix per role
-is an [open decision](#open-product-decisions).
+The same person can hold different roles in different groups. A group can have several owners but
+never zero. `ADMIN`s and `OWNER`s can always create tasks; `USER`s can when the group allows it.
+People join through an invite link, or by joining a public group.
 
 ## Feature status
 
@@ -51,8 +52,8 @@ is an [open decision](#open-product-decisions).
 | Accounts | Sign in with Google | ✅ |
 | Accounts | Sign in with GitHub (OAuth login only — not the repository integration) | ✅ |
 | Accounts | Email verification for password accounts | 📋 (not specified) |
-| Accounts | Profile: nickname, profile image | 📋 |
-| App shell | Authenticated dashboard | 🚧 placeholder ("Hi {username}" + log out) |
+| Accounts | Profile: nickname, profile image URL (pre-filled from Google/GitHub) | ✅ |
+| App shell | Header with user menu (avatar, name, log out) and a welcome dashboard | 🚧 dashboard is a placeholder until groups exist |
 | Groups | Create groups (private or not), invite members, manage roles | 📋 |
 | Skills | Per-group member skill profiles with levels, from a shared skill catalog | 📋 |
 | Tasks | Manual task creation, editing, status workflow, assignment | 📋 |
@@ -83,7 +84,7 @@ is an [open decision](#open-product-decisions).
 
 - **Source:** `MANUAL`, `AI`, or `GITHUB`.
 - **Status (suggested):** `TODO` → `ASSIGNED` → `IN_PROGRESS` → `IN_REVIEW` → `TESTING` → `DONE`.
-  `BLOCKED` / `CANCELLED` may be added if needed.
+  plus `CANCELLED`. Assigning a `TODO` task moves it to `ASSIGNED`.
 - **Priority vs. difficulty:** independent. Priority = business importance; difficulty = technical
   effort. A task can be high-priority and easy, or hard and low-priority.
 - **Assignee:** must be a member of the task's group.
@@ -96,16 +97,11 @@ is an [open decision](#open-product-decisions).
 
 ## Open product decisions
 
-These are unresolved and must be decided by the product owner before the related work starts:
+Settled decisions are recorded as D1–D15 in [ARCHITECTURE.md](./ARCHITECTURE.md#owner-decisions-2026-12-03)
+(joining by invite link, group privacy, owners, task permissions, scales, statuses, leaving a group,
+group keys, profile images). Still unresolved:
 
-1. How members join a group (invite link, email invite, username search), and what `isPrivate`
-   changes (are non-private groups discoverable or open to join?).
-2. Whether a group can have multiple `OWNER`s.
-3. How a member becomes a "permitted member" who can create manual tasks.
-4. Priority and difficulty scales (enum vs. numeric); scale of skill `level` and
-   `qualificationScore`.
-5. Status list: whether `BLOCKED` / `CANCELLED` are needed, and whether `ASSIGNED` is set
-   automatically.
-6. Whether comments, notifications, and email verification belong to the first milestone.
-7. Delivery order after the core domain: GitHub sync first (architecture order) or AI first
+1. Whether comments, notifications, and email verification belong to the first milestone.
+2. Where uploaded files (e.g. profile images) would be stored, if uploads are added later.
+3. Delivery order after the core domain: GitHub sync first (architecture order) or AI first
    (landing-page promise).

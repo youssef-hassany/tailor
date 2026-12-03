@@ -42,12 +42,16 @@ app/
     layout.tsx               Centered auth layout with logo
     login/page.tsx, signup/page.tsx
   (app)/
+    layout.tsx               App shell: header with logo + user menu (in its own <Suspense>)
     loading.tsx              Suspense boundary for every authenticated page
-    dashboard/page.tsx       Authenticated placeholder
+    dashboard/page.tsx       Welcome page (placeholder until groups exist)
+    settings/profile/        Profile settings page + updateProfile server action
   api/auth/[provider]/
     route.ts                 GET → start OAuth (google | github)
     callback/route.ts        GET → finish OAuth, create session
+  api/session/expired/route.ts  GET → delete a stale session cookie, go to /login
 components/
+  app/                       user-avatar (image or initials), user-menu, profile-form
   auth/                      login-form, signup-form (client, useActionState), oauth-buttons
   landing/                   navbar, mobile-nav, hero, hero-preview (static mock data), logo, ai-highlight
   ui/                        shadcn primitives: button, input, label, sheet
@@ -57,6 +61,7 @@ lib/
   session.ts                 createSession, deleteSession, getCurrentUser
   oauth.ts                   Provider config, code exchange, profile fetch, account linking
   password.ts                hashPassword / verifyPassword (scrypt)
+  profile.ts                 Profile validation (Zod), provider-profile mapping, displayName, initials
   site-config.ts             Marketing copy and nav links
   utils.ts                   cn() helper
 db/schema/                   Drizzle table definitions (auth.ts; index.ts re-exports)
@@ -64,7 +69,7 @@ db/migrations/               drizzle-kit migrations + meta/ snapshots
 drizzle.config.ts            drizzle-kit config (loads .env like Next.js)
 vitest.config.mts            Vitest config
 docs/                        Product, architecture, workflow docs + architecture diagrams PDF
-proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /dashboard/*
+proxy.ts                     Next 16 "proxy" (formerly middleware): routing by sign-in state
 ```
 
 ### Module responsibilities (current)
@@ -72,14 +77,17 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /da
 | Module | Responsibility |
 |---|---|
 | `lib/db.ts` | One shared connection pool. `db` (Drizzle, typed with `db/schema`) for new code; `pool` for the legacy raw-SQL auth queries. |
-| `lib/authz.ts` | `requireUser()` (current user or redirect to `/login`) and the group role order `USER < ADMIN < OWNER` with `hasRole()`. `requireMembership()` comes with the memberships table in Phase 1. |
+| `lib/authz.ts` | `requireUser()` (current user; otherwise redirect to `/login`, or to `/api/session/expired` when a stale cookie is present) and the group role order `USER < ADMIN < OWNER` with `hasRole()`. `requireMembership()` comes with the memberships table in Phase 1. |
 | `db/schema/` | Source of truth for table definitions; `npm run db:generate` turns changes into migrations. |
 | `lib/password.ts` | scrypt (N=2¹⁷, r=8, p=1, 64-byte key, 16-byte salt), stored as `salt:hash` hex; constant-time compare. |
 | `lib/session.ts` | Issues a random 32-byte token; stores only its SHA-256 in `sessions`; httpOnly, `SameSite=Lax` cookie `session`, 30-day expiry. `getCurrentUser()` is wrapped in React `cache()` (one query per request). |
 | `lib/oauth.ts` | Builds authorize URLs, exchanges codes, fetches profiles, and `findOrCreateOAuthUser` (transactional account linking). |
 | `app/(auth)/actions.ts` | Sign-up validation and insert, login with timing equalization, logout. |
+| `lib/profile.ts` | `profileSchema` (nickname ≤ 50 chars; image must be an `https` URL ≤ 2048 chars; blanks become `null`), `profileFromProvider` (maps Google/GitHub name and picture, dropping invalid values), `displayName` (nickname, else username), `initials`. |
+| `app/(app)/settings/profile/actions.ts` | `updateProfile`: `requireUser`, Zod validation, Drizzle update, `refresh()`. The first code that writes through Drizzle. |
+| `components/app/user-avatar.tsx` | Avatar with initials fallback. Images are user-supplied URLs, so they use `next/image` with `unoptimized` and `referrerPolicy="no-referrer"`: the browser loads them directly and the server never fetches them. |
 | `app/api/auth/[provider]/*` | OAuth start (sets `oauth_state` cookie, 10 min) and callback (verifies state). |
-| `proxy.ts` | Redirects `/dashboard/*` to `/login` if **no** `session` cookie. Presence check only; real validation happens in `getCurrentUser()`. |
+| `proxy.ts` | Routing by sign-in state: `/` → `/dashboard` when a `session` cookie exists (otherwise the landing page); `/dashboard/*` and `/settings/*` → `/login` when it doesn't. Presence check only; real validation happens in `getCurrentUser()`. |
 | `components/landing/*` | Marketing UI. `hero-preview.tsx` is a static mock, not real data. |
 
 ### Current database schema
@@ -98,6 +106,8 @@ erDiagram
         varchar email UK "lower-cased, max 100"
         varchar password_hash "nullable (OAuth-only users)"
         boolean email_verified
+        varchar nickname "nullable, max 50"
+        text profile_image "nullable, https URL"
         timestamptz created_at
         timestamptz updated_at "set on update by Drizzle"
     }
@@ -126,6 +136,9 @@ erDiagram
   3. If a local user with that email exists but is **unverified**, their `password_hash` is cleared
      and the account is marked verified (prevents pre-registration takeover).
   4. Otherwise a new user is created with username `<sanitized>-<6 hex>`.
+  5. Profile: a new user gets the provider's name as `nickname` and picture as `profile_image`. When
+     a provider is linked to an existing user, only empty profile fields are filled. Later sign-ins
+     never change the profile.
 - No OAuth access tokens are stored.
 - **Authorization:** only "logged in or not". No roles or group checks exist yet.
 
@@ -341,6 +354,8 @@ Column types above are conceptual; concrete SQL types are chosen in migrations. 
 
 ### Owner decisions (2026-12-03)
 
+D1–D5 were decided before Phase 0; D6–D15 before Phase 1 (the suggested defaults were accepted).
+
 | # | Decision |
 |---|---|
 | D1 | **Data layer:** Drizzle ORM (`drizzle-orm/node-postgres`) with `drizzle-kit` for tracked migrations. |
@@ -348,6 +363,16 @@ Column types above are conceptual; concrete SQL types are chosen in migrations. 
 | D3 | **Required skills:** a `TaskSkill` table (`taskId`, `skillId`, `minLevel`). Gemini may suggest skills; a person approves them. |
 | D4 | **Status naming:** the PDF's "Completed" is `DONE`. "Needs attention" is a boolean flag `Task.needsAttention`, not a status. |
 | D5 | **User auth fields stay:** `email`, `password_hash`, `email_verified`, `sessions`, and `oauth_accounts` remain; `nickname` and `profileImage` are added. |
+| D6 | **Joining a group:** by **invite link** — an expiring token that an `ADMIN`/`OWNER` creates and shares. No email sending. Email invites may come later. |
+| D7 | **`isPrivate`:** a private group is invite-only. A public group appears in a "browse groups" list and anyone signed in can join it as `USER`. |
+| D8 | **Owners:** a group may have several `OWNER`s but never zero. The last owner cannot leave or be demoted. |
+| D9 | **Who creates manual tasks:** `ADMIN` and `OWNER` always; `USER` only when the group's setting `membersCanCreateTasks` is on (default off). This is the PDF's "permitted member". |
+| D10 | **Scales:** `priority` is `LOW` / `MEDIUM` / `HIGH` / `URGENT`; `difficulty` is an integer 1–5. |
+| D11 | **Scales:** `GroupMemberSkill.level` and `TaskSkill.minLevel` are integers 1–5; `qualificationScore` is an optional integer 0–100 set by admins. |
+| D12 | **Statuses:** `TODO`, `ASSIGNED`, `IN_PROGRESS`, `IN_REVIEW`, `TESTING`, `DONE`, plus `CANCELLED`. No `BLOCKED` (the `needsAttention` flag covers it). Assigning a `TODO` task moves it to `ASSIGNED` automatically. |
+| D13 | **Leaving a group:** the membership is **deactivated, not deleted**, so tasks keep their creator. Tasks assigned to the leaving member are unassigned; any that were `ASSIGNED` return to `TODO`. |
+| D14 | **Group key:** 2–6 uppercase letters, chosen at creation and suggested from the name. It must not repeat the key of another group the creator belongs to; it is not globally unique, because task references are resolved within one group. It cannot change once the group has tasks. |
+| D15 | **Profile images:** a URL, not an upload. Filled from the Google/GitHub picture at sign-up when available, and editable in profile settings (`https` only). File uploads need a storage service and are a separate, later decision. |
 
 ### Entity notes
 
@@ -454,15 +479,14 @@ Automated status changes keep an audit trail and can be overridden manually.
 | # | Gap |
 |---|---|
 | 1 | No domain tables: groups, memberships, skills, tasks, GitHub entities, webhook events. |
-| 2 | `users` lacks `nickname` and `profileImage`. |
-| 3 | GitHub is used only as an **OAuth App for login**. The target requires a **GitHub App** installed per group — different credentials and flow. |
-| 4 | No Gemini client or AI service code (`GEMINI_API_KEY` is set but unused). |
-| 5 | No background job / queue infrastructure. |
-| 6 | No module boundaries yet; legacy auth SQL is inline in `lib/` and server actions (raw `pool`, not Drizzle). |
-| 7 | Authorization covers "signed in" (`requireUser`) and role ordering (`hasRole`) only; group membership checks need the Phase 1 tables. |
-| 8 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
-| 9 | Expired sessions are never cleaned up. |
-| 10 | Landing nav links `#features` and `#how-it-works` have no matching sections. |
+| 2 | GitHub is used only as an **OAuth App for login**. The target requires a **GitHub App** installed per group — different credentials and flow. |
+| 3 | No Gemini client or AI service code (`GEMINI_API_KEY` is set but unused). |
+| 4 | No background job / queue infrastructure. |
+| 5 | No module boundaries yet; legacy auth SQL is inline in `lib/` and server actions (raw `pool`, not Drizzle). |
+| 6 | Authorization covers "signed in" (`requireUser`) and role ordering (`hasRole`) only; group membership checks need the Phase 1 tables. |
+| 7 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
+| 8 | Expired sessions are never cleaned up. |
+| 9 | Landing nav links `#features` and `#how-it-works` have no matching sections. |
 
 ### Gaps inside the target design (need owner input)
 
@@ -470,11 +494,8 @@ Automated status changes keep an audit trail and can be overridden manually.
 |---|---|
 | 1 | **Audit trail, per-group sync rules ("if configured"), and comments** are required by the workflow but have no entities. |
 | 2 | **`WebhookEvent` has no payload column.** "Persist event, enqueue job" and safe retries usually need the payload stored. `status` values are not enumerated. |
-| 3 | **`isPrivate` semantics:** are non-private groups discoverable or joinable without an invite? |
-| 4 | **"Permitted member"** for manual task creation: how is that permission granted? |
-| 5 | **Delete behavior** when a membership is removed (`createdByMembership`, `assignedToMembership`). |
-| 6 | **Enum values** for `priority`, `difficulty`, `GitHubIntegration.status`; scale of `level` and `qualificationScore`. |
-| 7 | Whether Gemini proposals (pre-approval) and recommendations are persisted. |
+| 3 | **Enum values** for `GitHubIntegration.status`. |
+| 4 | Whether Gemini proposals (pre-approval) and recommendations are persisted. |
 
 ### Open technical decisions (owner input required)
 

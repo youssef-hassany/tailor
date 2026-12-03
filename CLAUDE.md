@@ -11,7 +11,7 @@ Tailor is a group-based task platform: manual, AI-generated, and GitHub-imported
 - Architecture (current vs. intended, schema, open decisions): `docs/ARCHITECTURE.md`
 - Flows (auth, tasks, AI, GitHub import, webhooks): `docs/WORKFLOWS.md`
 
-**Current state:** only the landing page and authentication exist. Everything else in the docs is
+**Current state:** the landing page, authentication, and user profiles exist. Everything else in the docs is
 planned. Never assume a planned entity, table, or module exists; check the code.
 
 ## Commands
@@ -45,7 +45,9 @@ schema in `db/schema/`), Zod, Vitest.
   checks that the cookie exists; it is not an authorization check.
 - **Validation:** validate all external input (forms, API bodies, Gemini output) with Zod.
 - **Tests:** put `*.test.ts` next to the code; cover business rules (permissions, status transitions,
-  idempotency) in pure functions where possible.
+  idempotency) in pure functions where possible. Tests that need Postgres are named `*.db.test.ts`,
+  skip unless `TEST_DATABASE_URL` is set, and only touch rows they create. Never point
+  `TEST_DATABASE_URL` at a real database.
 - **Group scoping:** every group-scoped read or write must check the caller's membership and role.
   An assignee must belong to the task's group. Roles live on memberships, never on `users`.
 - **One task model:** all sources write to `Task`; GitHub data stays in its own tables and link

@@ -56,14 +56,34 @@ Account linking inside `findOrCreateOAuthUser`:
 3. A user with that email exists → link. If that user was unverified, clear its password and mark it
    verified.
 4. No user → create `<sanitized-name>-<6 hex>` with `email_verified = true`, then link.
+5. Profile → a new user gets the provider's name and picture as nickname and profile image. Linking
+   to an existing user fills only empty profile fields. Invalid values (e.g. a non-https picture)
+   are dropped, never failing the sign-in.
 
 Any failure redirects to `/login?error=oauth`. The access token is discarded after the profile fetch.
 
+### ✅ Edit profile
+
+`/settings/profile` → `updateProfile` in `app/(app)/settings/profile/actions.ts`
+
+1. `requireUser()`.
+2. Validate with `profileSchema`: nickname trimmed, ≤ 50 chars; image URL must be `https`,
+   ≤ 2048 chars. Empty fields clear the value (the app then shows the username / initials).
+3. Errors are shown under each field; nothing is saved.
+4. Otherwise update `users` through Drizzle (`updated_at` is set automatically) and `refresh()`
+   so the header shows the new name and picture.
+
 ### ✅ Session check and logout
 
-- `proxy.ts` redirects `/dashboard/*` to `/login` if the `session` cookie is **absent**.
+- `proxy.ts` routes by the **presence** of the `session` cookie: signed-in visitors to `/` go to
+  `/dashboard`; signed-out visitors see the landing page at `/`, and are sent from `/dashboard/*`
+  and `/settings/*` to `/login`.
 - Pages call `getCurrentUser()`: SHA-256 of the cookie → `sessions` row with `expires_at > now()`
   joined to `users`. `null` → redirect to `/login`.
+- **Stale cookie** (present but no valid session, e.g. the session was deleted): `requireUser()`
+  redirects to `/api/session/expired`, which deletes the cookie and continues to `/login`. Without
+  this, the proxy would keep sending `/` to `/dashboard`. The route redirects a valid session to
+  `/dashboard` and never deletes it.
 - `logout` deletes the `sessions` row and the cookie, then redirects to `/login`.
 
 ---
@@ -72,14 +92,18 @@ Any failure redirects to `/login?error=oauth`. The access token is discarded aft
 
 ### 📋 Group and membership management
 
-1. A user maintains a profile (`nickname`, `profileImage`).
-2. An authenticated user creates a group (`name`, `description`, `isPrivate`) and becomes its
+1. An authenticated user creates a group (`name`, `description`, `isPrivate`) and becomes its
    `OWNER`.
-3. Members join *(mechanism and meaning of `isPrivate`: open decision)* and receive a
-   `GroupMembership` with a role (`OWNER` / `ADMIN` / `USER`) and an optional `qualificationScore`.
-4. Members maintain per-group skills: pick a `Skill` from the global catalog and set a `level`
-   (`GroupMemberSkill`).
-5. Every group-scoped action first resolves the caller's membership and checks the role.
+2. Members join through an **invite link** (an expiring token created by an `ADMIN`/`OWNER`), or
+   by joining a **public** group (`isPrivate = false`) from the browse list. They receive a
+   `GroupMembership` with a role (`OWNER` / `ADMIN` / `USER`, new members start as `USER`) and an
+   optional `qualificationScore` (0–100, set by admins).
+3. Members maintain per-group skills: pick a `Skill` from the global catalog and set a `level`
+   1–5 (`GroupMemberSkill`).
+4. Every group-scoped action first resolves the caller's membership and checks the role.
+5. A group always keeps at least one `OWNER`; the last owner cannot leave or be demoted.
+6. **Leaving:** the membership is deactivated, not deleted. The member's assigned tasks are
+   unassigned, and those in `ASSIGNED` go back to `TODO`.
 
 ### 📋 Task lifecycle
 
@@ -93,17 +117,22 @@ stateDiagram-v2
     IN_REVIEW --> TESTING
     TESTING --> DONE
     IN_REVIEW --> DONE: PR merged (if group rules allow)
+    ASSIGNED --> TODO: assignee removed
+    TODO --> CANCELLED
+    ASSIGNED --> CANCELLED
+    IN_PROGRESS --> CANCELLED
     DONE --> [*]
+    CANCELLED --> [*]
 ```
 
-The suggested statuses come from the design. Exact allowed transitions, and whether `BLOCKED` /
-`CANCELLED` exist, are *(open decision)*. The PDF's "Completed" is `DONE`; "Needs attention"
+Statuses are fixed by decision D12 (no `BLOCKED`; `CANCELLED` added). The exact list of allowed
+manual transitions is finalized when tasks are built in Phase 1. The PDF's "Completed" is `DONE`; "Needs attention"
 is the `needsAttention` flag, not a status. Set `startedAt` / `completedAt` on
 entering `IN_PROGRESS` / `DONE`. A manual status change always wins over automation.
 
 ### 📋 Manual task creation
 
-1. An admin or a permitted member *(how permission is granted: open decision)* fills in title,
+1. An `ADMIN`/`OWNER`, or a `USER` when the group's `membersCanCreateTasks` setting is on, fills in title,
    description, priority, and deadline (plus optional difficulty and estimated hours).
 2. Validate input; if an assignee is given, verify they are a member of the same group.
 3. Save the `Task` in the group's workspace with `source = MANUAL` and

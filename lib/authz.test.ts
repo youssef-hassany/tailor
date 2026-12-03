@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 // database. hasRole is pure, so stub those out.
 vi.mock("@/lib/session", () => ({ getCurrentUser: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 
 const { hasRole } = await import("@/lib/authz");
 
