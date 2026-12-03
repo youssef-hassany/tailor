@@ -34,7 +34,7 @@ export class GroupError extends Error {
   }
 }
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 const NOT_FOUND = () => new GroupError("Group not found.", "NOT_FOUND");
 
@@ -48,7 +48,7 @@ async function lockGroup(tx: Tx, groupId: string) {
   return group;
 }
 
-async function activeMember(tx: Tx, groupId: string, userId: string) {
+export async function activeMember(tx: Tx, groupId: string, userId: string) {
   const [m] = await tx
     .select({ userId: groupMemberships.userId, role: groupMemberships.role })
     .from(groupMemberships)
@@ -63,7 +63,7 @@ async function activeMember(tx: Tx, groupId: string, userId: string) {
 }
 
 /** The actor's active membership; non-members get NOT_FOUND (don't leak private groups). */
-async function requireActor(tx: Tx, groupId: string, userId: string) {
+export async function requireActor(tx: Tx, groupId: string, userId: string) {
   const m = await activeMember(tx, groupId, userId);
   if (!m) throw NOT_FOUND();
   return m;

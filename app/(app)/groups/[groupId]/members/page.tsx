@@ -4,19 +4,25 @@ import { UserAvatar } from "@/components/app/user-avatar";
 import { RoleBadge } from "@/components/groups/group-badges";
 import { InvitePanel } from "@/components/groups/invite-panel";
 import { RoleSelect, ScoreForm } from "@/components/groups/member-controls";
+import { SkillChips } from "@/components/skills/skill-chips";
+import { SKILL_CATALOG_ID, SkillsEditor } from "@/components/skills/skills-editor";
 import { requireMembership } from "@/lib/authz";
 import { relativeTime } from "@/lib/format";
 import { listActiveInvites, listMembers } from "@/lib/groups/queries";
 import { canManageGroup, GROUP_ROLES, removeError, roleChangeError } from "@/lib/groups/rules";
 import { displayName } from "@/lib/profile";
+import { listGroupMemberSkills, listSkillNames } from "@/lib/skills/queries";
+import { canEditSkills } from "@/lib/skills/rules";
 
 export default async function MembersPage({ params }: PageProps<"/groups/[groupId]/members">) {
   const { groupId } = await params;
   const { user, group } = await requireMembership(groupId);
   const canManage = canManageGroup(group.role);
-  const [members, invites] = await Promise.all([
+  const [members, invites, memberSkills, skillNames] = await Promise.all([
     listMembers(group.id),
     canManage ? listActiveInvites(group.id) : Promise.resolve([]),
+    listGroupMemberSkills(group.id),
+    listSkillNames(),
   ]);
 
   // The same rules the services enforce decide which controls to show.
@@ -38,6 +44,7 @@ export default async function MembersPage({ params }: PageProps<"/groups/[groupI
               (r) => r === m.role || roleChangeError(actor, target, r, ownerCount) === null,
             );
             const canRemove = removeError(actor, target) === null;
+            const skills = memberSkills.get(m.userId) ?? [];
 
             return (
               <li key={m.userId} className="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -50,9 +57,21 @@ export default async function MembersPage({ params }: PageProps<"/groups/[groupI
                   <p className="truncate text-xs text-muted-foreground">
                     @{m.username} · joined {relativeTime(m.joinedAt)}
                   </p>
+                  <div className="mt-1.5">
+                    <SkillChips skills={skills} />
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-start gap-3">
+                  {canEditSkills(actor, m.userId) && (
+                    <SkillsEditor
+                      groupId={group.id}
+                      userId={m.userId}
+                      name={name}
+                      isSelf={isMe}
+                      skills={skills}
+                    />
+                  )}
                   {canManage && (
                     <ScoreForm groupId={group.id} userId={m.userId} score={m.qualificationScore} label={name} />
                   )}
@@ -90,6 +109,13 @@ export default async function MembersPage({ params }: PageProps<"/groups/[groupI
           </p>
         )}
       </section>
+
+      {/* Suggestions for the skills editor's name field (one copy for all rows). */}
+      <datalist id={SKILL_CATALOG_ID}>
+        {skillNames.map((n) => (
+          <option key={n} value={n} />
+        ))}
+      </datalist>
 
       {canManage && (
         <section className="space-y-3">
