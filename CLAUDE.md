@@ -17,29 +17,35 @@ planned. Never assume a planned entity, table, or module exists; check the code.
 ## Commands
 
 ```bash
-npm run dev            # dev server
-npm run build          # production build (also catches cacheComponents / Suspense errors)
-npm run lint           # eslint
-npx tsc --noEmit       # type-check
-psql "$DATABASE_URL" -f db/migrations/NNN_name.sql   # apply a migration (no runner yet)
+npm run dev                          # dev server
+npm run build                        # production build (also catches cacheComponents / Suspense errors)
+npm run lint                         # eslint
+npm run typecheck                    # tsc --noEmit
+npm test                             # vitest run (npm run test:watch to watch)
+npm run db:generate -- --name <x>    # schema change in db/schema/ -> new migration
+npm run db:migrate                   # apply migrations to DATABASE_URL
 ```
 
-No test runner is configured yet.
+Before calling work done: `npm run lint && npm run typecheck && npm test && npm run build`.
 
 ## Stack
 
 Next.js 16 App Router (`cacheComponents` on; `proxy.ts`, not middleware), React 19, TypeScript
-strict, Tailwind v4, shadcn on `@base-ui/react`, PostgreSQL via raw `pg` (`lib/db.ts`). No ORM.
+strict, Tailwind v4, shadcn on `@base-ui/react`, PostgreSQL via Drizzle ORM (`db` in `lib/db.ts`,
+schema in `db/schema/`), Zod, Vitest.
 
 ## Rules
 
 - **Read the Next 16 docs in `node_modules/next/dist/docs/` before using a Next API.** Runtime data
   (`cookies()`, DB queries) needs a `<Suspense>` boundary or `"use cache"`.
-- **Database:** parameterized SQL only (`$1`, `$2` …). Schema changes go in a new numbered file in
-  `db/migrations/`; never edit an applied migration. Use `TIMESTAMPTZ` and multi-statement writes in
-  a transaction.
-- **Auth:** use `getCurrentUser()` from `lib/session.ts` on the server. `proxy.ts` only checks that
-  the cookie exists; it is not an authorization check.
+- **Database:** new code uses Drizzle (`db`), not raw SQL. Change `db/schema/` and generate a
+  migration; never hand-edit or reorder an applied migration. Snake_case columns, `timestamptz`,
+  multi-statement writes in `db.transaction`. Raw `pool` is only for the legacy auth queries.
+- **Auth:** call `requireUser()` from `lib/authz.ts` in server components and actions. `proxy.ts` only
+  checks that the cookie exists; it is not an authorization check.
+- **Validation:** validate all external input (forms, API bodies, Gemini output) with Zod.
+- **Tests:** put `*.test.ts` next to the code; cover business rules (permissions, status transitions,
+  idempotency) in pure functions where possible.
 - **Group scoping:** every group-scoped read or write must check the caller's membership and role.
   An assignee must belong to the task's group. Roles live on memberships, never on `users`.
 - **One task model:** all sources write to `Task`; GitHub data stays in its own tables and link
@@ -49,7 +55,7 @@ strict, Tailwind v4, shadcn on `@base-ui/react`, PostgreSQL via raw `pg` (`lib/d
 - **GitHub:** one integration per group, one group per repository. Verify webhook signatures,
   deduplicate on delivery ID, make imports and jobs idempotent, respect per-link `syncEnabled`, let
   manual overrides win, keep tokens server-side.
-- **Don't decide open questions** listed in `docs/ARCHITECTURE.md` Part C (ORM, GitHub App setup, job
-  queue, task identifier, status names, etc.). Ask the user.
+- **Don't decide open questions** listed in `docs/ARCHITECTURE.md` Part C (GitHub App setup, job
+  queue, hosting, etc.). Settled decisions D1–D5 are in Part B. Ask the user.
 - Keep the docs in sync: when a planned item ships, move it to "Implemented" in the docs.
 - Path alias: `@/*` → repo root. UI primitives go in `components/ui/` (shadcn).

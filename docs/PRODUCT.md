@@ -87,10 +87,12 @@ is an [open decision](#open-product-decisions).
 - **Priority vs. difficulty:** independent. Priority = business importance; difficulty = technical
   effort. A task can be high-priority and easy, or hard and low-priority.
 - **Assignee:** must be a member of the task's group.
-- **Task identifier:** a stable human-readable reference such as `TKT-123`, usable in branch names,
-  commit messages, and PR titles so GitHub activity can be matched to tasks.
-- **Status naming:** the architecture diagram's status policy uses "Completed" and "Needs attention"
-  alongside the list above; how they map is an open decision.
+- **Task identifier:** `{group key}-{number}`, e.g. `TKT-123`. The number is a per-group sequence.
+  Usable in branch names, commit messages, and PR titles so GitHub activity can be matched to tasks.
+- **Status naming:** "Completed" in the architecture diagram means `DONE`. "Needs attention" is a
+  flag on the task, not a status, so a task can be flagged in any status.
+- **Required skills:** each task can list the skills it needs, with a minimum level. AI may suggest
+  them; a person approves them.
 
 ## Open product decisions
 
@@ -102,8 +104,8 @@ These are unresolved and must be decided by the product owner before the related
 3. How a member becomes a "permitted member" who can create manual tasks.
 4. Priority and difficulty scales (enum vs. numeric); scale of skill `level` and
    `qualificationScore`.
-5. Status list: whether `BLOCKED` / `CANCELLED` are needed, whether `ASSIGNED` is set automatically,
-   whether "Completed" = `DONE`, and whether "Needs attention" is a status or a flag.
-6. Task identifier format and scope (per-group sequence? configurable prefix?).
-7. Whether comments, notifications, and email verification belong to the first milestone.
-8. Delivery order: the architecture puts GitHub sync before AI; the landing page leads with AI.
+5. Status list: whether `BLOCKED` / `CANCELLED` are needed, and whether `ASSIGNED` is set
+   automatically.
+6. Whether comments, notifications, and email verification belong to the first milestone.
+7. Delivery order after the core domain: GitHub sync first (architecture order) or AI first
+   (landing-page promise).

@@ -22,11 +22,11 @@ Related: [PRODUCT.md](./PRODUCT.md) · [WORKFLOWS.md](./WORKFLOWS.md)
 | Rendering config | `cacheComponents: true`, `partialPrefetching: true` (`next.config.ts`) |
 | UI | React 19.3, TypeScript (strict), Tailwind CSS v4, shadcn (`base-nova` style) on `@base-ui/react`, `lucide-react` icons |
 | Database | PostgreSQL |
-| DB access | Raw SQL via `pg` (`Pool`, max 10 connections). **No ORM / query builder.** |
-| Migrations | Plain SQL files in `db/migrations/`, applied manually. **No migration runner, no tracking table.** |
+| DB access | **Drizzle ORM** (`drizzle-orm/node-postgres`) over one `pg` `Pool` (max 10). Schema in `db/schema/`. The existing auth queries still use raw SQL through `pool`. |
+| Migrations | **drizzle-kit**: generated SQL in `db/migrations/`, tracked in `drizzle.__drizzle_migrations`. |
 | Auth | Hand-rolled: scrypt passwords, DB-backed sessions, OAuth 2.0 (Google, GitHub OAuth App) |
-| Validation | Hand-written checks. **No schema library.** |
-| Tests | **None.** |
+| Validation | **Zod** installed (first use in Phase 1). Auth forms still use hand-written checks. |
+| Tests | **Vitest** (node environment), `*.test.ts` next to the code. |
 | Background jobs | **None.** |
 | AI | **None in code.** The target provider is **Gemini**; `GEMINI_API_KEY` is set but unused. |
 
@@ -42,6 +42,7 @@ app/
     layout.tsx               Centered auth layout with logo
     login/page.tsx, signup/page.tsx
   (app)/
+    loading.tsx              Suspense boundary for every authenticated page
     dashboard/page.tsx       Authenticated placeholder
   api/auth/[provider]/
     route.ts                 GET → start OAuth (google | github)
@@ -51,13 +52,17 @@ components/
   landing/                   navbar, mobile-nav, hero, hero-preview (static mock data), logo, ai-highlight
   ui/                        shadcn primitives: button, input, label, sheet
 lib/
-  db.ts                      Shared pg Pool
+  db.ts                      Shared pg Pool (`pool`) + Drizzle client (`db`)
+  authz.ts                   requireUser(), GROUP_ROLES, hasRole()
   session.ts                 createSession, deleteSession, getCurrentUser
   oauth.ts                   Provider config, code exchange, profile fetch, account linking
   password.ts                hashPassword / verifyPassword (scrypt)
   site-config.ts             Marketing copy and nav links
   utils.ts                   cn() helper
-db/migrations/               001_create_users_table.sql, 002_auth.sql
+db/schema/                   Drizzle table definitions (auth.ts; index.ts re-exports)
+db/migrations/               drizzle-kit migrations + meta/ snapshots
+drizzle.config.ts            drizzle-kit config (loads .env like Next.js)
+vitest.config.mts            Vitest config
 docs/                        Product, architecture, workflow docs + architecture diagrams PDF
 proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /dashboard/*
 ```
@@ -66,7 +71,9 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /da
 
 | Module | Responsibility |
 |---|---|
-| `lib/db.ts` | Single shared connection pool. All SQL goes through it. |
+| `lib/db.ts` | One shared connection pool. `db` (Drizzle, typed with `db/schema`) for new code; `pool` for the legacy raw-SQL auth queries. |
+| `lib/authz.ts` | `requireUser()` (current user or redirect to `/login`) and the group role order `USER < ADMIN < OWNER` with `hasRole()`. `requireMembership()` comes with the memberships table in Phase 1. |
+| `db/schema/` | Source of truth for table definitions; `npm run db:generate` turns changes into migrations. |
 | `lib/password.ts` | scrypt (N=2¹⁷, r=8, p=1, 64-byte key, 16-byte salt), stored as `salt:hash` hex; constant-time compare. |
 | `lib/session.ts` | Issues a random 32-byte token; stores only its SHA-256 in `sessions`; httpOnly, `SameSite=Lax` cookie `session`, 30-day expiry. `getCurrentUser()` is wrapped in React `cache()` (one query per request). |
 | `lib/oauth.ts` | Builds authorize URLs, exchanges codes, fetches profiles, and `findOrCreateOAuthUser` (transactional account linking). |
@@ -77,7 +84,9 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): gate for /da
 
 ### Current database schema
 
-Matches `db/migrations/` and the live database.
+Defined in `db/schema/auth.ts` and created by `db/migrations/`. `0000_baseline` reproduces the
+original hand-written schema and is idempotent, so it can be recorded on a database that already
+has these tables. `0001_users_timestamptz` converts the `users` timestamps.
 
 ```mermaid
 erDiagram
@@ -89,8 +98,8 @@ erDiagram
         varchar email UK "lower-cased, max 100"
         varchar password_hash "nullable (OAuth-only users)"
         boolean email_verified
-        timestamp created_at "no time zone"
-        timestamp updated_at "no time zone, not auto-maintained"
+        timestamptz created_at
+        timestamptz updated_at "set on update by Drizzle"
     }
     SESSIONS {
         text id PK "sha256(cookie token)"
@@ -139,9 +148,11 @@ erDiagram
 | Production build | `npm run build` |
 | Start built app | `npm run start` |
 | Lint | `npm run lint` |
-| Type-check | `npx tsc --noEmit` |
-| Tests | *No test runner configured yet.* |
-| Migrate | *No runner yet.* Apply new files in order: `psql "$DATABASE_URL" -f db/migrations/NNN_name.sql` |
+| Type-check | `npm run typecheck` |
+| Tests | `npm test` (watch: `npm run test:watch`) |
+| Create a migration | Edit `db/schema/`, then `npm run db:generate -- --name <change>` |
+| Apply migrations | `npm run db:migrate` (uses `DATABASE_URL`) |
+| Browse the DB | `npm run db:studio` |
 
 ---
 
@@ -207,6 +218,8 @@ erDiagram
     EXTERNAL_ISSUE ||--o{ TASK_ISSUE_LINK : "many:many"
     TASK ||--o{ TASK_PULL_REQUEST_LINK : "many:many"
     EXTERNAL_PULL_REQUEST ||--o{ TASK_PULL_REQUEST_LINK : "many:many"
+    TASK ||--o{ TASK_SKILL : "requires (decision D3)"
+    SKILL ||--o{ TASK_SKILL : "1:many (decision D3)"
 
     USER {
         id id PK
@@ -221,6 +234,7 @@ erDiagram
         string name
         string description
         boolean isPrivate
+        string key "decision D2: task-ID prefix, e.g. TKT"
         timestamp createdAt
         timestamp updatedAt
     }
@@ -243,6 +257,7 @@ erDiagram
     TASK {
         id id PK
         id groupId FK
+        int number "decision D2: UNIQUE(groupId, number)"
         string title
         string description
         enum status
@@ -253,6 +268,7 @@ erDiagram
         id createdByMembership FK
         id assignedToMembership FK
         enum source "MANUAL | AI | GITHUB"
+        boolean needsAttention "decision D4"
         timestamp startedAt
         timestamp completedAt
         timestamp createdAt
@@ -304,6 +320,11 @@ erDiagram
         id pullRequestId PK, FK
         boolean syncEnabled
     }
+    TASK_SKILL {
+        id taskId PK, FK
+        id skillId PK, FK
+        number minLevel
+    }
     WEBHOOK_EVENT {
         id id PK
         id integrationId FK
@@ -315,7 +336,18 @@ erDiagram
     }
 ```
 
-Column types above are conceptual; concrete SQL types are chosen in migrations.
+Column types above are conceptual; concrete SQL types are chosen in migrations. Fields labeled
+"decision Dn" are not in the PDF; they come from the owner decisions recorded below.
+
+### Owner decisions (2026-12-03)
+
+| # | Decision |
+|---|---|
+| D1 | **Data layer:** Drizzle ORM (`drizzle-orm/node-postgres`) with `drizzle-kit` for tracked migrations. |
+| D2 | **Task identifier:** `Task.number` is a per-group sequence (`UNIQUE(groupId, number)`); `Group.key` is a short prefix. A task is referenced as `{Group.key}-{number}`, e.g. `TKT-123`, and is resolved within the group that owns the repository. |
+| D3 | **Required skills:** a `TaskSkill` table (`taskId`, `skillId`, `minLevel`). Gemini may suggest skills; a person approves them. |
+| D4 | **Status naming:** the PDF's "Completed" is `DONE`. "Needs attention" is a boolean flag `Task.needsAttention`, not a status. |
+| D5 | **User auth fields stay:** `email`, `password_hash`, `email_verified`, `sessions`, and `oauth_accounts` remain; `nickname` and `profileImage` are added. |
 
 ### Entity notes
 
@@ -323,12 +355,13 @@ Column types above are conceptual; concrete SQL types are chosen in migrations.
 
 | Entity | Key / uniqueness | Rules |
 |---|---|---|
-| `User` | `id`; `username` unique | Profile: `nickname`, `profileImage`. The PDF does not show auth fields; the existing `email`, `password_hash`, `email_verified`, `sessions`, and `oauth_accounts` remain (see Part C). |
-| `Group` | `id` | `name`, `description`, `isPrivate`. |
+| `User` | `id`; `username` unique | Profile: `nickname`, `profileImage`. Auth fields (`email`, `password_hash`, `email_verified`) and the `sessions` / `oauth_accounts` tables remain (D5). |
+| `Group` | `id` | `name`, `description`, `isPrivate`, `key` (task-ID prefix, D2). |
 | `GroupMembership` | **PK `(userId, groupId)`** | Group-specific role `OWNER` / `ADMIN` / `USER`; optional `qualificationScore`. A user can belong to many groups with different roles. |
 | `Skill` | `name` unique | Global canonical catalog (React, TypeScript, PostgreSQL…). |
 | `GroupMemberSkill` | **PK `(userId, groupId, skillId)`** | Skill `level` for one membership. Skills belong to a membership, so a person's profile can differ per group. |
-| `Task` | `id`; FK `groupId` | Belongs to exactly one group. `createdByMembership` and `assignedToMembership` reference memberships of that group. `priority` and `difficulty` are independent. |
+| `Task` | `id`; FK `groupId`; **UNIQUE `(groupId, number)`** | Belongs to exactly one group. `createdByMembership` and `assignedToMembership` reference memberships of that group. `priority` and `difficulty` are independent. `needsAttention` flags tasks that need review (e.g. PR closed unmerged) in any status (D4). |
+| `TaskSkill` | **PK `(taskId, skillId)`** | Skills a task requires, with `minLevel`. Input to the assignment engine (D3). |
 
 **GitHub integration**
 
@@ -373,8 +406,8 @@ Column types above are conceptual; concrete SQL types are chosen in migrations.
 | First linked development activity | → In Progress |
 | PR opened | → In Review |
 | Changes requested | → In Progress |
-| PR merged | → Completed (if configured) |
-| PR closed unmerged | → Needs attention; never auto-complete |
+| PR merged | → Completed = `DONE` (if configured) |
+| PR closed unmerged | Set `needsAttention = true`; never auto-complete |
 | Manual override / sync-ownership rule | Takes precedence over all of the above |
 
 ### Data ownership (source of truth)
@@ -425,40 +458,32 @@ Automated status changes keep an audit trail and can be overridden manually.
 | 3 | GitHub is used only as an **OAuth App for login**. The target requires a **GitHub App** installed per group — different credentials and flow. |
 | 4 | No Gemini client or AI service code (`GEMINI_API_KEY` is set but unused). |
 | 5 | No background job / queue infrastructure. |
-| 6 | No module boundaries; SQL is inline in `lib/` and server actions. |
-| 7 | No authorization layer (group membership / role checks). |
-| 8 | No schema validation library (required for Gemini output and API input). |
-| 9 | No migration runner or tracking table. |
-| 10 | `users.created_at` / `updated_at` are `TIMESTAMP` without time zone; newer tables use `TIMESTAMPTZ`. `updated_at` is not maintained automatically. |
-| 11 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
-| 12 | Expired sessions are never cleaned up. |
-| 13 | `app/(app)/dashboard/page.tsx` reads cookies without a `<Suspense>` boundary; with `cacheComponents` this is expected to trigger Next's "Uncached data was accessed outside of `<Suspense>`" error (not yet verified with `next build`). |
-| 14 | Landing nav links `#features` and `#how-it-works` have no matching sections. |
+| 6 | No module boundaries yet; legacy auth SQL is inline in `lib/` and server actions (raw `pool`, not Drizzle). |
+| 7 | Authorization covers "signed in" (`requireUser`) and role ordering (`hasRole`) only; group membership checks need the Phase 1 tables. |
+| 8 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
+| 9 | Expired sessions are never cleaned up. |
+| 10 | Landing nav links `#features` and `#how-it-works` have no matching sections. |
 
 ### Gaps inside the target design (need owner input)
 
 | # | Gap |
 |---|---|
-| 1 | **Auth fields on `User`:** the PDF shows no `email` / password / verification fields. Assumed to be omitted from the diagram and kept as implemented — to be confirmed. |
-| 2 | **Task identifier:** webhooks resolve tasks via `TKT-123`, but `Task` has no key/number field. Format, prefix, and scope (per group?) undefined. |
-| 3 | **Required skills:** the assignment engine uses "required skills + skill levels", but there is no task ↔ skill entity. Store them, or have Gemini infer them per request? |
-| 4 | **Status names:** the policy uses "Completed" and "Needs attention", which are not in the status list (`TODO`, `ASSIGNED`, `IN_PROGRESS`, `IN_REVIEW`, `TESTING`, `DONE`). Is Completed = `DONE`? Is "Needs attention" a status or a flag? |
-| 5 | **Audit trail, per-group sync rules ("if configured"), and comments** are required by the workflow but have no entities. |
-| 6 | **`WebhookEvent` has no payload column.** "Persist event, enqueue job" and safe retries usually need the payload stored. `status` values are not enumerated. |
-| 7 | **`isPrivate` semantics:** are non-private groups discoverable or joinable without an invite? |
-| 8 | **"Permitted member"** for manual task creation: how is that permission granted? |
-| 9 | **Delete behavior** when a membership is removed (`createdByMembership`, `assignedToMembership`). |
-| 10 | **Enum values** for `priority`, `difficulty`, `GitHubIntegration.status`; scale of `level` and `qualificationScore`. |
-| 11 | Whether Gemini proposals (pre-approval) and recommendations are persisted. |
+| 1 | **Audit trail, per-group sync rules ("if configured"), and comments** are required by the workflow but have no entities. |
+| 2 | **`WebhookEvent` has no payload column.** "Persist event, enqueue job" and safe retries usually need the payload stored. `status` values are not enumerated. |
+| 3 | **`isPrivate` semantics:** are non-private groups discoverable or joinable without an invite? |
+| 4 | **"Permitted member"** for manual task creation: how is that permission granted? |
+| 5 | **Delete behavior** when a membership is removed (`createdByMembership`, `assignedToMembership`). |
+| 6 | **Enum values** for `priority`, `difficulty`, `GitHubIntegration.status`; scale of `level` and `qualificationScore`. |
+| 7 | Whether Gemini proposals (pre-approval) and recommendations are persisted. |
 
 ### Open technical decisions (owner input required)
 
-1. Data layer: keep raw `pg` + SQL, or adopt an ORM / query builder? Which migration runner?
-2. GitHub: one GitHub App for both login and installations, or keep the OAuth App for login plus a
+1. GitHub: one GitHub App for both login and installations, or keep the OAuth App for login plus a
    separate GitHub App?
-3. Hosting target (serverless vs. long-running Node) → background job mechanism.
-4. Validation library choice.
-5. Test framework choice.
+2. Hosting target (serverless vs. long-running Node) → background job mechanism.
 
 **Resolved by the PDF:** AI provider is **Gemini**; one GitHub installation per group; a repository
 belongs to only one group; sync is toggled per task ↔ issue / PR link.
+
+**Resolved by owner decision:** D1–D5 in Part B (Drizzle, task identifier, `TaskSkill`, status
+naming, auth fields). Phase 0 also adopts **Zod** for validation and **Vitest** for tests.

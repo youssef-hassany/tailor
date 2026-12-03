@@ -21,7 +21,8 @@ webhooks keep task status in sync with development activity.
 
 ## Tech stack
 
-Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, shadcn/ui, PostgreSQL (`pg`).
+Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, shadcn/ui, PostgreSQL with Drizzle
+ORM, Zod, Vitest.
 
 ## Getting started
 
@@ -43,11 +44,10 @@ Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, shadcn/ui, Postg
    GEMINI_API_KEY=
    ```
 
-3. Apply the database migrations in order (there is no migration runner yet):
+3. Apply the database migrations:
 
    ```bash
-   psql "$DATABASE_URL" -f db/migrations/001_create_users_table.sql
-   psql "$DATABASE_URL" -f db/migrations/002_auth.sql
+   npm run db:migrate
    ```
 
 4. Start the dev server and open http://localhost:3000:
@@ -64,6 +64,8 @@ Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, shadcn/ui, Postg
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
 | `npm run lint` | ESLint |
-| `npx tsc --noEmit` | Type-check |
-
-No test runner is configured yet.
+| `npm run typecheck` | Type-check |
+| `npm test` | Run tests (`npm run test:watch` to watch) |
+| `npm run db:generate -- --name <change>` | Generate a migration from `db/schema/` changes |
+| `npm run db:migrate` | Apply migrations |
+| `npm run db:studio` | Browse the database |
