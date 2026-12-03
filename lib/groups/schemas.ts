@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GROUP_KEY_PATTERN, GROUP_ROLES } from "@/lib/groups/rules";
+import { GROUP_ROLES } from "@/lib/groups/rules";
 
 export const GROUP_NAME_MAX = 100;
 export const GROUP_DESCRIPTION_MAX = 1000;
@@ -16,12 +16,6 @@ const description = z
   .max(GROUP_DESCRIPTION_MAX, `Descriptions can be at most ${GROUP_DESCRIPTION_MAX} characters.`)
   .transform((v) => (v === "" ? null : v));
 
-const key = z
-  .string()
-  .trim()
-  .toUpperCase()
-  .regex(GROUP_KEY_PATTERN, "Use 2–6 letters (A–Z), e.g. TKT.");
-
 // Checkboxes send "on" when checked and nothing when not.
 const checkbox = z
   .union([z.literal("on"), z.literal("true"), z.null(), z.undefined()])
@@ -30,7 +24,6 @@ const checkbox = z
 export const createGroupSchema = z.object({
   name,
   description,
-  key,
   isPrivate: checkbox,
 });
 export type CreateGroupInput = z.infer<typeof createGroupSchema>;

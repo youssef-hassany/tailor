@@ -1,19 +1,15 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState } from "react";
 import { createGroupAction } from "@/app/(app)/groups/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { suggestGroupKey } from "@/lib/groups/rules";
 import { GROUP_DESCRIPTION_MAX, GROUP_NAME_MAX } from "@/lib/groups/schemas";
 import { cn } from "@/lib/utils";
 
 export function CreateGroupForm() {
   const [state, action, pending] = useActionState(createGroupAction, undefined);
-  const [name, setName] = useState("");
-  const [key, setKey] = useState("");
-  const [keyEdited, setKeyEdited] = useState(false);
   const errors = state?.fieldErrors ?? {};
 
   return (
@@ -25,36 +21,9 @@ export function CreateGroupForm() {
           name="name"
           required
           maxLength={GROUP_NAME_MAX}
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            if (!keyEdited) setKey(e.target.value.trim() ? suggestGroupKey(e.target.value) : "");
-          }}
           placeholder="Website Relaunch"
         />
         <FieldErrors errors={errors.name} />
-      </div>
-
-      <div className="space-y-2">
-        <Label htmlFor="key">Key</Label>
-        <Input
-          id="key"
-          name="key"
-          required
-          value={key}
-          onChange={(e) => {
-            setKeyEdited(true);
-            setKey(e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 6));
-          }}
-          placeholder="WR"
-          className="w-32 font-mono uppercase"
-          aria-describedby="key-help"
-        />
-        <p id="key-help" className="text-xs text-muted-foreground">
-          2–6 letters. Tasks will be numbered {key || "KEY"}-1, {key || "KEY"}-2, … and you can
-          reference them in branch names and commits.
-        </p>
-        <FieldErrors errors={errors.key} />
       </div>
 
       <div className="space-y-2">

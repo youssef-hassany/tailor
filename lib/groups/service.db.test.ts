@@ -21,11 +21,10 @@ describe.skipIf(!url)("group services (database)", () => {
     return rows[0].id as string;
   }
 
-  async function newGroup(ownerId: string, overrides: Partial<{ key: string; isPrivate: boolean }> = {}) {
+  async function newGroup(ownerId: string, overrides: Partial<{ isPrivate: boolean }> = {}) {
     const id = await svc.createGroup(ownerId, {
       name: `Group ${randomUUID().slice(0, 6)}`,
       description: null,
-      key: overrides.key ?? "TST",
       isPrivate: overrides.isPrivate ?? true,
     });
     createdGroups.push(id);
@@ -56,14 +55,6 @@ describe.skipIf(!url)("group services (database)", () => {
     const g = await newGroup(alice);
     expect(await role(g, alice)).toBe("OWNER");
     expect((await q.listMyGroups(alice)).map((x) => x.id)).toContain(g);
-  });
-
-  it("refuses a key the creator already uses (D14), but allows it for others", async () => {
-    const alice = await newUser("keya");
-    const bob = await newUser("keyb");
-    await newGroup(alice, { key: "DUP" });
-    await expect(newGroup(alice, { key: "DUP" })).rejects.toThrow(/already in a group with the key DUP/);
-    await expect(newGroup(bob, { key: "DUP" })).resolves.toBeTypeOf("string");
   });
 
   it("joins through an invite link, once, and rejects revoked links", async () => {
@@ -182,13 +173,13 @@ describe.skipIf(!url)("group services (database)", () => {
     const g = await newGroup(owner);
     await svc.acceptInvite(member, (await svc.createInvite(owner, g)).token);
 
-    const input = { name: "Renamed", description: "x", key: "REN", isPrivate: false, membersCanCreateTasks: true };
+    const input = { name: "Renamed", description: "x", isPrivate: false, membersCanCreateTasks: true };
     await expect(svc.updateGroup(member, g, input)).rejects.toThrow(/Only admins and owners/);
     await expect(svc.setQualificationScore(member, g, owner, 50)).rejects.toThrow(/Only admins and owners/);
 
     await svc.updateGroup(owner, g, input);
     const after = await q.getGroupForMember(g, owner);
-    expect(after).toMatchObject({ name: "Renamed", key: "REN", isPrivate: false, membersCanCreateTasks: true });
+    expect(after).toMatchObject({ name: "Renamed", isPrivate: false, membersCanCreateTasks: true });
   });
 
   it("deletes a group only for an owner who types its exact name (D17)", async () => {

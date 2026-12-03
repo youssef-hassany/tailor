@@ -29,7 +29,6 @@ export async function createGroupAction(_: ActionState, fd: FormData): Promise<A
   const parsed = createGroupSchema.safeParse({
     name: str(fd, "name"),
     description: str(fd, "description"),
-    key: str(fd, "key"),
     isPrivate: str(fd, "visibility") === "public" ? null : "on",
   });
   if (!parsed.success) return { fieldErrors: z.flattenError(parsed.error).fieldErrors };

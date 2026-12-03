@@ -1,4 +1,4 @@
-// Pure group rules: roles, permissions, and group keys. No database or
+// Pure group rules: roles and permissions. No database or
 // framework imports, so they can be unit-tested exhaustively. The services in
 // lib/groups/service.ts apply them inside transactions.
 
@@ -64,27 +64,4 @@ export function leaveError(member: Member, ownerCount: number): string | null {
     return "You're the only owner. Make someone else an owner before leaving.";
   }
   return null;
-}
-
-// --- Group keys (D14) --------------------------------------------------------
-
-export const GROUP_KEY_PATTERN = /^[A-Z]{2,6}$/;
-
-/** Suggest a key from a group name: "Website Relaunch" -> "WR", "Tailor" -> "TAI". */
-export function suggestGroupKey(name: string): string {
-  const words = name
-    .normalize("NFD") // split accents off letters: "É" -> "E" + accent mark
-    .replace(/\p{M}/gu, "") // then drop the accent marks
-    .toUpperCase()
-    .split(/[^A-Z]+/)
-    .filter(Boolean);
-
-  const initials = words
-    .slice(0, 4)
-    .map((w) => w[0])
-    .join("");
-  if (initials.length >= 2) return initials;
-
-  const first = (words[0] ?? "").slice(0, 3);
-  return first.length >= 2 ? first : "GRP";
 }

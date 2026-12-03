@@ -20,7 +20,7 @@ export default async function GroupOverviewPage({ params }: PageProps<"/groups/[
         <ListTodo className="mx-auto size-8 text-muted-foreground" />
         <p className="mt-3 font-medium">Tasks are coming soon</p>
         <p className="mt-1 text-sm text-muted-foreground">
-          They&apos;ll be numbered {group.key}-1, {group.key}-2, …
+          This is where the group&apos;s tasks will live.
         </p>
       </section>
 

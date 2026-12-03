@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { KeyBadge, RoleBadge, VisibilityBadge } from "@/components/groups/group-badges";
+import { RoleBadge, VisibilityBadge } from "@/components/groups/group-badges";
 import { GroupTabs } from "@/components/groups/group-tabs";
 import { requireMembership } from "@/lib/authz";
 import { canManageGroup } from "@/lib/groups/rules";
@@ -24,10 +24,7 @@ async function GroupHeader({ params }: { params: Promise<{ groupId: string }> })
   return (
     <div className="space-y-4">
       <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">{group.name}</h1>
-          <KeyBadge groupKey={group.key} />
-        </div>
+        <h1 className="text-2xl font-semibold tracking-tight">{group.name}</h1>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <RoleBadge role={group.role} />
           <VisibilityBadge isPrivate={group.isPrivate} />

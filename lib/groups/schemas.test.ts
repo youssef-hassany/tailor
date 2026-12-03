@@ -9,22 +9,18 @@ import {
 describe("createGroupSchema", () => {
   it("normalizes form input", () => {
     expect(
-      createGroupSchema.parse({ name: "  Web Team ", description: "  ", key: " wt ", isPrivate: "on" }),
-    ).toEqual({ name: "Web Team", description: null, key: "WT", isPrivate: true });
+      createGroupSchema.parse({ name: "  Web Team ", description: "  ", isPrivate: "on" }),
+    ).toEqual({ name: "Web Team", description: null, isPrivate: true });
   });
 
   it("treats a missing checkbox as unchecked", () => {
-    expect(createGroupSchema.parse({ name: "A", description: "", key: "AB", isPrivate: null }).isPrivate).toBe(
+    expect(createGroupSchema.parse({ name: "A", description: "", isPrivate: null }).isPrivate).toBe(
       false,
     );
   });
 
-  it.each(["A", "ABCDEFG", "A1", "AB-C", ""])("rejects the key %j", (key) => {
-    expect(createGroupSchema.safeParse({ name: "A", description: "", key, isPrivate: null }).success).toBe(false);
-  });
-
   it("rejects a blank name", () => {
-    expect(createGroupSchema.safeParse({ name: "   ", description: "", key: "AB", isPrivate: null }).success).toBe(
+    expect(createGroupSchema.safeParse({ name: "   ", description: "", isPrivate: null }).success).toBe(
       false,
     );
   });
@@ -34,7 +30,6 @@ describe("createGroupSchema", () => {
       updateGroupSchema.parse({
         name: "A",
         description: "",
-        key: "AB",
         isPrivate: null,
         membersCanCreateTasks: "on",
       }).membersCanCreateTasks,

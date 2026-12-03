@@ -9,7 +9,6 @@ import {
   leaveError,
   removeError,
   roleChangeError,
-  suggestGroupKey,
 } from "@/lib/groups/rules";
 
 const m = (userId: string, role: GroupRole) => ({ userId, role });
@@ -97,20 +96,5 @@ describe("leaveError", () => {
   it("lets everyone else leave", () => {
     expect(leaveError(m("a", "ADMIN"), 1)).toBeNull();
     expect(leaveError(m("a", "USER"), 1)).toBeNull();
-  });
-});
-
-describe("suggestGroupKey", () => {
-  it.each([
-    ["Website Relaunch", "WR"],
-    ["Tailor", "TAI"],
-    ["my cool team project x", "MCTP"],
-    ["Équipe Été", "EE"],
-    ["web-app v2", "WAV"],
-    ["Q", "GRP"],
-    ["日本語チーム", "GRP"],
-    ["", "GRP"],
-  ])("%s -> %s", (name, key) => {
-    expect(suggestGroupKey(name)).toBe(key);
   });
 });

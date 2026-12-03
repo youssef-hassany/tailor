@@ -253,12 +253,8 @@ sequenceDiagram
     J->>DB: Set WebhookEvent status and processedAt
 ```
 
-**Resolving the task** (in priority order):
-
-1. Explicit `TaskIssueLink` / `TaskPullRequestLink`.
-2. A recognized task identifier (e.g. `TKT-123`) in the branch name, commit message, or PR
-   title/body. The identifier is `{Group.key}-{Task.number}`; look it up only
-   within the group that owns the repository.
+**Resolving the task:** only through an explicit `TaskIssueLink` / `TaskPullRequestLink`. Task
+IDs written in branch names or commit messages are not parsed (D14: there is no group key).
 
 **Suggested status policy** (from the PDF; groups can configure):
 

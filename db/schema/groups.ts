@@ -25,8 +25,6 @@ export const groups = pgTable(
     description: text("description"),
     // D7: private = invite-only; public = listed in "browse" and open to join.
     isPrivate: boolean("is_private").notNull().default(true),
-    // D14: task-ID prefix, e.g. TKT -> TKT-123. Not globally unique.
-    key: varchar("key", { length: 6 }).notNull(),
     // D9: lets USERs create tasks (used from Phase 1 step 4).
     membersCanCreateTasks: boolean("members_can_create_tasks")
       .notNull()
@@ -40,7 +38,6 @@ export const groups = pgTable(
       .$onUpdate(() => new Date()),
   },
   (t) => [
-    check("groups_key_format", sql`${t.key} ~ '^[A-Z]{2,6}$'`),
     check("groups_name_not_blank", sql`length(btrim(${t.name})) > 0`),
   ],
 );

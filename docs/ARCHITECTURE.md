@@ -202,7 +202,7 @@ flowchart TD
     ENGINE -->|review recommendations| APPROVE[Admin approval<br/>confirms or changes assignee]
     APPROVE -->|assign task| TASK
     GH -->|ongoing activity| DEV[GitHub development activity<br/>branch / commit / PR<br/>GitHub sends signed webhook]
-    DEV -->|webhook event| HOOK[Webhook processing<br/>verify signature + deduplicate<br/>persist event, enqueue job<br/>resolve task via link or TKT-123<br/>apply status rules, keep audit trail]
+    DEV -->|webhook event| HOOK[Webhook processing<br/>verify signature + deduplicate<br/>persist event, enqueue job<br/>resolve task via its link<br/>apply status rules, keep audit trail]
     HOOK -->|update linked task| TASK
 ```
 
@@ -259,7 +259,6 @@ erDiagram
         string name
         string description
         boolean isPrivate
-        string key "decision D2: task-ID prefix, e.g. TKT"
         timestamp createdAt
         timestamp updatedAt
     }
@@ -371,7 +370,7 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before P
 | # | Decision |
 |---|---|
 | D1 | **Data layer:** Drizzle ORM (`drizzle-orm/node-postgres`) with `drizzle-kit` for tracked migrations. |
-| D2 | **Task identifier:** `Task.number` is a per-group sequence (`UNIQUE(groupId, number)`); `Group.key` is a short prefix. A task is referenced as `{Group.key}-{number}`, e.g. `TKT-123`, and is resolved within the group that owns the repository. |
+| D2 | **Task identifier (revised 2026-12-03):** `Task.number` is a per-group sequence (`UNIQUE(groupId, number)`), shown as `#123` inside the group. There is no group key prefix (see D14). |
 | D3 | **Required skills:** a `TaskSkill` table (`taskId`, `skillId`, `minLevel`). Gemini may suggest skills; a person approves them. |
 | D4 | **Status naming:** the PDF's "Completed" is `DONE`. "Needs attention" is a boolean flag `Task.needsAttention`, not a status. |
 | D5 | **User auth fields stay:** `email`, `password_hash`, `email_verified`, `sessions`, and `oauth_accounts` remain; `nickname` and `profileImage` are added. |
@@ -383,11 +382,11 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before P
 | D11 | **Scales:** `GroupMemberSkill.level` and `TaskSkill.minLevel` are integers 1–5; `qualificationScore` is an optional integer 0–100 set by admins. |
 | D12 | **Statuses:** `TODO`, `ASSIGNED`, `IN_PROGRESS`, `IN_REVIEW`, `TESTING`, `DONE`, plus `CANCELLED`. No `BLOCKED` (the `needsAttention` flag covers it). Assigning a `TODO` task moves it to `ASSIGNED` automatically. |
 | D13 | **Leaving a group:** the membership is **deactivated, not deleted**, so tasks keep their creator. Tasks assigned to the leaving member are unassigned; any that were `ASSIGNED` return to `TODO`. |
-| D14 | **Group key:** 2–6 uppercase letters, chosen at creation and suggested from the name. It must not repeat the key of another group the creator belongs to; it is not globally unique, because task references are resolved within one group. It cannot change once the group has tasks. |
+| D14 | **No group key (revised 2026-12-03):** the earlier `Group.key` task-ID prefix (e.g. `TKT-123`) was dropped as unnecessary complexity for users. Migration `0004` removes the column. GitHub activity is matched to tasks only through explicit links, not by IDs written in branch names or commits. |
 | D15 | **Profile images (revised 2026-12-03):** uploaded files stored in **Cloudflare R2**, compressed in the browser and re-processed on the server into a 512×512 WebP with metadata removed. Users can no longer paste image URLs. The Google/GitHub picture URL is still used as the default at sign-up, and is replaced by the first upload. |
 | D16 | **Invite links** last 7 days and can be used by anyone, any number of times, until they expire or an `ADMIN`/`OWNER` revokes them. Only a hash of the token is stored, so a link is shown once, when it is created. |
 | D17 | **Deleting a group:** only an `OWNER`, after typing the group's name to confirm. It is a hard delete: memberships, invites (and later tasks) are removed with it. |
-| D18 | **Group URLs** use the group's id (`/groups/{id}`), because keys are not unique across groups (D14). |
+| D18 | **Group URLs** use the group's id (`/groups/{id}`), since group names are not unique. |
 | D19 | **Creating groups:** any signed-in user, no limit. |
 | D20 | **Leaving or removing** a member, and deleting a group, ask for confirmation first. |
 
@@ -398,7 +397,7 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before P
 | Entity | Key / uniqueness | Rules |
 |---|---|---|
 | `User` | `id`; `username` unique | Profile: `nickname`, `profileImage`. Auth fields (`email`, `password_hash`, `email_verified`) and the `sessions` / `oauth_accounts` tables remain (D5). |
-| `Group` | `id` | `name`, `description`, `isPrivate`, `key` (task-ID prefix, D2). |
+| `Group` | `id` | `name`, `description`, `isPrivate`, `membersCanCreateTasks` (D9). |
 | `GroupMembership` | **PK `(userId, groupId)`** | Group-specific role `OWNER` / `ADMIN` / `USER`; optional `qualificationScore`. A user can belong to many groups with different roles. |
 | `Skill` | `name` unique | Global canonical catalog (React, TypeScript, PostgreSQL…). |
 | `GroupMemberSkill` | **PK `(userId, groupId, skillId)`** | Skill `level` for one membership. Skills belong to a membership, so a person's profile can differ per group. |

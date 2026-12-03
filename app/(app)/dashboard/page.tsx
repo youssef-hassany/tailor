@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Compass, Plus, Users } from "lucide-react";
-import { KeyBadge, RoleBadge, VisibilityBadge } from "@/components/groups/group-badges";
+import { RoleBadge, VisibilityBadge } from "@/components/groups/group-badges";
 import { Button } from "@/components/ui/button";
 import { requireUser } from "@/lib/authz";
 import { listMyGroups } from "@/lib/groups/queries";
@@ -52,10 +52,7 @@ export default async function Dashboard() {
                 href={`/groups/${g.id}`}
                 className="flex h-full flex-col gap-3 rounded-xl border border-border p-4 transition-colors hover:bg-muted/40"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="font-medium">{g.name}</span>
-                  <KeyBadge groupKey={g.key} />
-                </div>
+                <span className="font-medium">{g.name}</span>
                 {g.description && (
                   <p className="line-clamp-2 text-sm text-muted-foreground">{g.description}</p>
                 )}

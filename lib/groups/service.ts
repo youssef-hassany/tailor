@@ -1,4 +1,4 @@
-import { and, count, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, count, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { groupInvites, groupMemberships, groups } from "@/db/schema";
 import { db } from "@/lib/db";
 import {
@@ -83,26 +83,6 @@ async function ownerCount(tx: Tx, groupId: string): Promise<number> {
   return r?.n ?? 0;
 }
 
-/** D14: a user's active groups must not share a key. */
-async function assertKeyFree(tx: Tx, userId: string, key: string, exceptGroupId?: string) {
-  const [clash] = await tx
-    .select({ id: groups.id })
-    .from(groups)
-    .innerJoin(groupMemberships, eq(groupMemberships.groupId, groups.id))
-    .where(
-      and(
-        eq(groupMemberships.userId, userId),
-        isNull(groupMemberships.leftAt),
-        eq(groups.key, key),
-        exceptGroupId ? ne(groups.id, exceptGroupId) : undefined,
-      ),
-    )
-    .limit(1);
-  if (clash) {
-    throw new GroupError(`You're already in a group with the key ${key}. Choose another key.`);
-  }
-}
-
 /** Add or reactivate a membership as USER. Already-active members are left as they are. */
 async function join(tx: Tx, groupId: string, userId: string) {
   await tx
@@ -121,13 +101,11 @@ async function join(tx: Tx, groupId: string, userId: string) {
 
 export async function createGroup(userId: string, input: CreateGroupInput): Promise<string> {
   return db.transaction(async (tx) => {
-    await assertKeyFree(tx, userId, input.key);
     const [group] = await tx
       .insert(groups)
       .values({
         name: input.name,
         description: input.description,
-        key: input.key,
         isPrivate: input.isPrivate,
       })
       .returning({ id: groups.id });
@@ -138,22 +116,16 @@ export async function createGroup(userId: string, input: CreateGroupInput): Prom
 
 export async function updateGroup(userId: string, groupId: string, input: UpdateGroupInput) {
   await db.transaction(async (tx) => {
-    const group = await lockGroup(tx, groupId);
+    await lockGroup(tx, groupId);
     const actor = await requireActor(tx, groupId, userId);
     if (!canManageGroup(actor.role)) {
       throw new GroupError("Only admins and owners can change group settings.", "FORBIDDEN");
-    }
-    if (input.key !== group.key) {
-      // D14: the key can't change once the group has tasks. Enforced from
-      // Phase 1 step 4, when the tasks table exists.
-      await assertKeyFree(tx, userId, input.key, groupId);
     }
     await tx
       .update(groups)
       .set({
         name: input.name,
         description: input.description,
-        key: input.key,
         isPrivate: input.isPrivate,
         membersCanCreateTasks: input.membersCanCreateTasks,
       })

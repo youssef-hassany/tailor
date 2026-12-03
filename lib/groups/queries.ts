@@ -18,7 +18,6 @@ export async function listMyGroups(userId: string) {
       id: groups.id,
       name: groups.name,
       description: groups.description,
-      key: groups.key,
       isPrivate: groups.isPrivate,
       role: groupMemberships.role,
       memberCount: activeMembers,
@@ -40,7 +39,6 @@ export const getGroupForMember = cache(async (groupId: string, userId: string) =
       id: groups.id,
       name: groups.name,
       description: groups.description,
-      key: groups.key,
       isPrivate: groups.isPrivate,
       membersCanCreateTasks: groups.membersCanCreateTasks,
       createdAt: groups.createdAt,
@@ -111,7 +109,6 @@ export async function listPublicGroups(userId: string, limit = 50) {
       id: groups.id,
       name: groups.name,
       description: groups.description,
-      key: groups.key,
       memberCount: activeMembers,
     })
     .from(groups)

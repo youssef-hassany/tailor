@@ -88,8 +88,8 @@ People join through an invite link, or by joining a public group.
 - **Priority vs. difficulty:** independent. Priority = business importance; difficulty = technical
   effort. A task can be high-priority and easy, or hard and low-priority.
 - **Assignee:** must be a member of the task's group.
-- **Task identifier:** `{group key}-{number}`, e.g. `TKT-123`. The number is a per-group sequence.
-  Usable in branch names, commit messages, and PR titles so GitHub activity can be matched to tasks.
+- **Task identifier:** a per-group number, shown as `#123`. GitHub activity is matched to tasks
+  through explicit issue and pull-request links.
 - **Status naming:** "Completed" in the architecture diagram means `DONE`. "Needs attention" is a
   flag on the task, not a status, so a task can be flagged in any status.
 - **Required skills:** each task can list the skills it needs, with a minimum level. AI may suggest
@@ -97,9 +97,9 @@ People join through an invite link, or by joining a public group.
 
 ## Open product decisions
 
-Settled decisions are recorded as D1–D15 in [ARCHITECTURE.md](./ARCHITECTURE.md#owner-decisions-2026-12-03)
+Settled decisions are recorded as D1–D20 in [ARCHITECTURE.md](./ARCHITECTURE.md#owner-decisions-2026-12-03)
 (joining by invite link, group privacy, owners, task permissions, scales, statuses, leaving a group,
-group keys, profile images). Still unresolved:
+profile images, invites, group deletion). Still unresolved:
 
 1. Whether comments, notifications, and email verification belong to the first milestone.
 2. Delivery order after the core domain: GitHub sync first (architecture order) or AI first
