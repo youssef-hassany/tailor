@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { CreateGroupForm } from "@/components/groups/create-group-form";
+import { createGroupAction } from "@/app/(app)/groups/actions";
+import { GroupForm } from "@/components/groups/group-form";
 import { requireUser } from "@/lib/authz";
 
 export const metadata: Metadata = { title: "New group — Tailor" };
@@ -14,7 +15,7 @@ export default async function NewGroupPage() {
           A shared workspace for tasks and teammates. You&apos;ll be its owner.
         </p>
       </div>
-      <CreateGroupForm />
+      <GroupForm action={createGroupAction} submitLabel="Create group" pendingLabel="Creating..." />
     </div>
   );
 }

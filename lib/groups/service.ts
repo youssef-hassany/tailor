@@ -127,7 +127,6 @@ export async function updateGroup(userId: string, groupId: string, input: Update
         name: input.name,
         description: input.description,
         isPrivate: input.isPrivate,
-        membersCanCreateTasks: input.membersCanCreateTasks,
       })
       .where(eq(groups.id, groupId));
   });

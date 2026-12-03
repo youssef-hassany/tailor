@@ -1,19 +1,29 @@
 "use client";
 
 import { useActionState } from "react";
-import { createGroupAction } from "@/app/(app)/groups/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import type { FormAction } from "@/lib/action-state";
 import { GROUP_DESCRIPTION_MAX, GROUP_NAME_MAX } from "@/lib/groups/schemas";
 import { cn } from "@/lib/utils";
 
-export function CreateGroupForm() {
-  const [state, action, pending] = useActionState(createGroupAction, undefined);
+type Props = {
+  action: FormAction;
+  /** Current values when editing; omitted when creating. */
+  group?: { id: string; name: string; description: string | null; isPrivate: boolean };
+  submitLabel: string;
+  pendingLabel: string;
+};
+
+/** Name, description and visibility: used to create a group and in its settings. */
+export function GroupForm({ action: formAction, group, submitLabel, pendingLabel }: Props) {
+  const [state, action, pending] = useActionState(formAction, undefined);
   const errors = state?.fieldErrors ?? {};
 
   return (
     <form action={action} className="space-y-6">
+      {group && <input type="hidden" name="groupId" value={group.id} />}
       <div className="space-y-2">
         <Label htmlFor="name">Group name</Label>
         <Input
@@ -21,6 +31,7 @@ export function CreateGroupForm() {
           name="name"
           required
           maxLength={GROUP_NAME_MAX}
+          defaultValue={group?.name}
           placeholder="Website Relaunch"
         />
         <FieldErrors errors={errors.name} />
@@ -35,6 +46,7 @@ export function CreateGroupForm() {
           name="description"
           rows={3}
           maxLength={GROUP_DESCRIPTION_MAX}
+          defaultValue={group?.description ?? ""}
           className="w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
           placeholder="What is this group working on?"
         />
@@ -45,12 +57,13 @@ export function CreateGroupForm() {
         <legend className="mb-2 text-sm font-medium">Who can join?</legend>
         <VisibilityOption
           value="private"
-          defaultChecked
+          defaultChecked={group?.isPrivate ?? true}
           title="Private"
           text="Only people with an invite link can join."
         />
         <VisibilityOption
           value="public"
+          defaultChecked={group ? !group.isPrivate : false}
           title="Public"
           text="Listed in “Browse groups”. Anyone signed in can join."
         />
@@ -58,9 +71,12 @@ export function CreateGroupForm() {
 
       {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
 
-      <Button type="submit" disabled={pending}>
-        {pending ? "Creating..." : "Create group"}
-      </Button>
+      <div className="flex items-center gap-3">
+        <Button type="submit" disabled={pending}>
+          {pending ? pendingLabel : submitLabel}
+        </Button>
+        {state?.ok && !pending && <p className="text-sm text-muted-foreground">Saved.</p>}
+      </div>
     </form>
   );
 }

@@ -28,9 +28,9 @@ export const createGroupSchema = z.object({
 });
 export type CreateGroupInput = z.infer<typeof createGroupSchema>;
 
-export const updateGroupSchema = createGroupSchema.extend({
-  membersCanCreateTasks: checkbox,
-});
+// Settings edit the same fields. D9's membersCanCreateTasks switch joins
+// this when tasks exist (Phase 1 step 4).
+export const updateGroupSchema = createGroupSchema;
 export type UpdateGroupInput = z.infer<typeof updateGroupSchema>;
 
 export const roleSchema = z.enum(GROUP_ROLES);

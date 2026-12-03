@@ -9,6 +9,7 @@ import { inviteUrl } from "@/lib/groups/invites";
 import {
   createGroupSchema,
   inviteTokenSchema,
+  updateGroupSchema,
   qualificationScoreSchema,
   roleSchema,
   uuidSchema,
@@ -18,11 +19,14 @@ import {
   changeRole,
   createGroup,
   createInvite,
+  deleteGroup,
   GroupError,
+  joinPublicGroup,
   leaveGroup,
   removeMember,
   revokeInvite,
   setQualificationScore,
+  updateGroup,
 } from "@/lib/groups/service";
 
 // Server actions for groups: thin wrappers that check the session, parse the
@@ -43,13 +47,18 @@ function idFrom(fd: FormData, name = "groupId"): string {
   return parsed.data;
 }
 
-export async function createGroupAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  const user = await requireUser();
-  const parsed = createGroupSchema.safeParse({
+/** The fields of components/groups/group-form.tsx. */
+function groupFields(fd: FormData) {
+  return {
     name: str(fd, "name"),
     description: str(fd, "description"),
     isPrivate: str(fd, "visibility") === "public" ? null : "on",
-  });
+  };
+}
+
+export async function createGroupAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireUser();
+  const parsed = createGroupSchema.safeParse(groupFields(fd));
   if (!parsed.success) return { fieldErrors: z.flattenError(parsed.error).fieldErrors };
 
   let groupId: string;
@@ -69,6 +78,43 @@ export async function leaveGroupAction(_: ActionState, fd: FormData): Promise<Ac
     return failed(e);
   }
   redirect("/dashboard");
+}
+
+export async function updateGroupAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireUser();
+  const parsed = updateGroupSchema.safeParse(groupFields(fd));
+  if (!parsed.success) return { fieldErrors: z.flattenError(parsed.error).fieldErrors };
+  try {
+    await updateGroup(user.id, idFrom(fd), parsed.data);
+  } catch (e) {
+    return failed(e);
+  }
+  refresh();
+  return { ok: true };
+}
+
+/** D17: owners only, after typing the group's name. */
+export async function deleteGroupAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireUser();
+  try {
+    await deleteGroup(user.id, idFrom(fd), str(fd, "confirmText"));
+  } catch (e) {
+    return failed(e);
+  }
+  redirect("/dashboard");
+}
+
+/** D7: join a public group from Browse. */
+export async function joinPublicGroupAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireUser();
+  let groupId: string;
+  try {
+    groupId = idFrom(fd);
+    await joinPublicGroup(user.id, groupId);
+  } catch (e) {
+    return failed(e);
+  }
+  redirect(`/groups/${groupId}`);
 }
 
 // --- Members -----------------------------------------------------------------

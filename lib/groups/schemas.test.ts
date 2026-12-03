@@ -25,15 +25,12 @@ describe("createGroupSchema", () => {
     );
   });
 
-  it("adds the task-creation switch for settings", () => {
-    expect(
-      updateGroupSchema.parse({
-        name: "A",
-        description: "",
-        isPrivate: null,
-        membersCanCreateTasks: "on",
-      }).membersCanCreateTasks,
-    ).toBe(true);
+  it("uses the same fields for settings", () => {
+    expect(updateGroupSchema.parse({ name: "A", description: "", isPrivate: "on" })).toEqual({
+      name: "A",
+      description: null,
+      isPrivate: true,
+    });
   });
 });
 
