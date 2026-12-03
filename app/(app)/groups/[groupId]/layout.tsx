@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { GroupHeaderSkeleton } from "@/components/app/skeletons";
 import { RoleBadge, VisibilityBadge } from "@/components/groups/group-badges";
 import { GroupTabs } from "@/components/groups/group-tabs";
 import { requireMembership } from "@/lib/authz";
@@ -9,7 +10,7 @@ import { canManageGroup } from "@/lib/groups/rules";
 export default function GroupLayout({ children, params }: LayoutProps<"/groups/[groupId]">) {
   return (
     <div className="space-y-6">
-      <Suspense fallback={<div className="h-[92px]" />}>
+      <Suspense fallback={<GroupHeaderSkeleton />}>
         <GroupHeader params={params} />
       </Suspense>
       {children}

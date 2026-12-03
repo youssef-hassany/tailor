@@ -1,7 +1,5 @@
 import Link from "next/link";
-import { LogOut } from "lucide-react";
-import { logout } from "@/app/(auth)/actions";
-import { Button } from "@/components/ui/button";
+import { LogoutButton } from "@/components/app/logout-button";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { displayName } from "@/lib/profile";
 import { getCurrentUser } from "@/lib/session";
@@ -22,11 +20,7 @@ export async function UserMenu() {
         <UserAvatar name={name} imageUrl={user.profileImage} size={28} />
         <span className="hidden max-w-40 truncate sm:inline">{name}</span>
       </Link>
-      <form action={logout}>
-        <Button type="submit" variant="ghost" size="icon" aria-label="Log out">
-          <LogOut className="size-4" />
-        </Button>
-      </form>
+      <LogoutButton />
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { ImageUp, Trash2 } from "lucide-react";
 import { updateProfile } from "@/app/(app)/settings/profile/actions";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { shrinkImage } from "@/lib/image-client";
@@ -85,7 +86,7 @@ export function ProfileForm({ username, nickname, profileImage }: Props) {
               disabled={preparing || pending}
               onClick={() => fileInput.current?.click()}
             >
-              <ImageUp className="size-4" />
+              {preparing ? <Spinner /> : <ImageUp className="size-4" />}
               {preparing ? "Preparing..." : "Upload photo"}
             </Button>
             {preview && (
@@ -147,6 +148,7 @@ export function ProfileForm({ username, nickname, profileImage }: Props) {
 
       <div className="flex items-center gap-3">
         <Button type="submit" disabled={pending || preparing}>
+          {pending && <Spinner />}
           {pending ? "Saving..." : "Save"}
         </Button>
         {state?.saved && !pending && (

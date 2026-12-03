@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { FormAction } from "@/lib/action-state";
@@ -73,6 +74,7 @@ export function GroupForm({ action: formAction, group, submitLabel, pendingLabel
 
       <div className="flex items-center gap-3">
         <Button type="submit" disabled={pending}>
+          {pending && <Spinner />}
           {pending ? pendingLabel : submitLabel}
         </Button>
         {state?.ok && !pending && <p className="text-sm text-muted-foreground">Saved.</p>}
@@ -91,7 +93,7 @@ function VisibilityOption(props: {
     <label
       className={cn(
         "flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3",
-        "has-checked:border-foreground/40 has-checked:bg-muted/50",
+        "has-checked:border-primary/50 has-checked:bg-primary/5",
       )}
     >
       <input
@@ -99,7 +101,7 @@ function VisibilityOption(props: {
         name="visibility"
         value={props.value}
         defaultChecked={props.defaultChecked}
-        className="mt-1"
+        className="mt-1 accent-primary"
       />
       <span>
         <span className="block text-sm font-medium">{props.title}</span>

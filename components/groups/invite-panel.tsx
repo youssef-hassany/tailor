@@ -4,6 +4,7 @@ import { Check, Copy, Link2 } from "lucide-react";
 import { useActionState, useState } from "react";
 import { createInviteAction, revokeInviteAction } from "@/app/(app)/groups/actions";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 
 export type InviteRow = { id: string; createdByName: string | null; createdLabel: string; expiresLabel: string };
@@ -18,7 +19,7 @@ export function InvitePanel({ groupId, invites }: { groupId: string; invites: In
       <form action={action}>
         <input type="hidden" name="groupId" value={groupId} />
         <Button type="submit" disabled={pending}>
-          <Link2 className="size-4" />
+          {pending ? <Spinner /> : <Link2 className="size-4" />}
           {pending ? "Creating..." : "Create invite link"}
         </Button>
       </form>
@@ -79,6 +80,7 @@ function RevokeButton({ groupId, inviteId }: { groupId: string; inviteId: string
       <input type="hidden" name="inviteId" value={inviteId} />
       {state?.error && <span className="text-xs text-destructive">{state.error}</span>}
       <Button type="submit" size="sm" variant="ghost" disabled={pending}>
+        {pending && <Spinner />}
         {pending ? "Revoking..." : "Revoke"}
       </Button>
     </form>
