@@ -66,12 +66,40 @@ Any failure redirects to `/login?error=oauth`. The access token is discarded aft
 
 `/settings/profile` → `updateProfile` in `app/(app)/settings/profile/actions.ts`
 
-1. `requireUser()`.
-2. Validate with `profileSchema`: nickname trimmed, ≤ 50 chars; image URL must be `https`,
-   ≤ 2048 chars. Empty fields clear the value (the app then shows the username / initials).
-3. Errors are shown under each field; nothing is saved.
-4. Otherwise update `users` through Drizzle (`updated_at` is set automatically) and `refresh()`
-   so the header shows the new name and picture.
+**In the browser** (`components/app/profile-form.tsx`, `lib/image-client.ts`):
+
+1. The user picks a photo. It is downscaled to ≤ 1024 px and re-encoded as WebP (JPEG fallback),
+   then swapped into the form's file input, and shown as a preview. A file still over 4 MB is
+   refused before upload.
+2. "Remove" clears the preview and sends `removeAvatar=1`.
+
+**On the server** (`updateProfile`):
+
+1. `requireUser()`; validate the nickname with `profileSchema` (trimmed, ≤ 50 chars, empty =
+   use the username).
+2. If a file was sent: `processAvatar` (size, format allow-list, pixel cap, orient, crop to
+   512×512, WebP, metadata removed) → `putObject` to R2 at `avatars/{userId}/{uuid}.webp`.
+   Errors are shown under the photo and nothing is saved.
+3. Update `users` through Drizzle: `profile_image` = the new public URL, `null` if removed, or
+   unchanged. If the update fails, the new object is deleted.
+4. If the previous picture was this user's own R2 upload and it changed, delete that object.
+   Google/GitHub picture URLs are never deleted.
+5. `refresh()` so the header shows the new name and picture.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant S as Server action
+    participant R as R2
+    participant D as Database
+    B->>B: Downscale to ≤1024px WebP, preview
+    B->>S: POST form (nickname, avatar file)
+    S->>S: Validate + sharp → 512×512 WebP, no metadata
+    S->>R: PUT avatars/{userId}/{uuid}.webp
+    S->>D: UPDATE users SET profile_image = public URL
+    S->>R: DELETE previous own avatar
+    S-->>B: Saved, refresh()
+```
 
 ### ✅ Session check and logout
 

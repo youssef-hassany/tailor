@@ -44,6 +44,9 @@ schema in `db/schema/`), Zod, Vitest.
 - **Auth:** call `requireUser()` from `lib/authz.ts` in server components and actions. `proxy.ts` only
   checks that the cookie exists; it is not an authorization check.
 - **Validation:** validate all external input (forms, API bodies, Gemini output) with Zod.
+- **Uploads:** files go to Cloudflare R2 through `lib/storage.ts` (server-only). Never trust the
+  browser's compression: re-process images on the server (`lib/avatar.ts`), never accept SVG, and
+  give every upload a new key. Delete only objects whose key belongs to the acting user.
 - **Tests:** put `*.test.ts` next to the code; cover business rules (permissions, status transitions,
   idempotency) in pure functions where possible. Tests that need Postgres are named `*.db.test.ts`,
   skip unless `TEST_DATABASE_URL` is set, and only touch rows they create. Never point

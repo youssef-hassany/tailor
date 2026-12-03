@@ -27,6 +27,8 @@ Related: [PRODUCT.md](./PRODUCT.md) · [WORKFLOWS.md](./WORKFLOWS.md)
 | Auth | Hand-rolled: scrypt passwords, DB-backed sessions, OAuth 2.0 (Google, GitHub OAuth App) |
 | Validation | **Zod** installed (first use in Phase 1). Auth forms still use hand-written checks. |
 | Tests | **Vitest** (node environment), `*.test.ts` next to the code. |
+| File storage | **Cloudflare R2** via `@aws-sdk/client-s3` (`lib/storage.ts`); public objects served from `R2_PUBLIC_URL`. |
+| Image processing | **sharp** on the server (`lib/avatar.ts`); canvas downscaling in the browser (`lib/image-client.ts`). |
 | Background jobs | **None.** |
 | AI | **None in code.** The target provider is **Gemini**; `GEMINI_API_KEY` is set but unused. |
 
@@ -62,6 +64,10 @@ lib/
   oauth.ts                   Provider config, code exchange, profile fetch, account linking
   password.ts                hashPassword / verifyPassword (scrypt)
   profile.ts                 Profile validation (Zod), provider-profile mapping, displayName, initials
+  avatar.ts                  Avatar validation + sharp processing (512×512 WebP, metadata stripped), keys
+  image-client.ts            Browser-side downscaling before upload
+  storage.ts                 Cloudflare R2 client: putObject, deleteObject, publicUrl, keyFromPublicUrl
+  upload-limits.ts           MAX_UPLOAD_BYTES (4 MB), shared by browser and server
   site-config.ts             Marketing copy and nav links
   utils.ts                   cn() helper
 db/schema/                   Drizzle table definitions (auth.ts; index.ts re-exports)
@@ -83,9 +89,12 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): routing by s
 | `lib/session.ts` | Issues a random 32-byte token; stores only its SHA-256 in `sessions`; httpOnly, `SameSite=Lax` cookie `session`, 30-day expiry. `getCurrentUser()` is wrapped in React `cache()` (one query per request). |
 | `lib/oauth.ts` | Builds authorize URLs, exchanges codes, fetches profiles, and `findOrCreateOAuthUser` (transactional account linking). |
 | `app/(auth)/actions.ts` | Sign-up validation and insert, login with timing equalization, logout. |
-| `lib/profile.ts` | `profileSchema` (nickname ≤ 50 chars; image must be an `https` URL ≤ 2048 chars; blanks become `null`), `profileFromProvider` (maps Google/GitHub name and picture, dropping invalid values), `displayName` (nickname, else username), `initials`. |
-| `app/(app)/settings/profile/actions.ts` | `updateProfile`: `requireUser`, Zod validation, Drizzle update, `refresh()`. The first code that writes through Drizzle. |
-| `components/app/user-avatar.tsx` | Avatar with initials fallback. Images are user-supplied URLs, so they use `next/image` with `unoptimized` and `referrerPolicy="no-referrer"`: the browser loads them directly and the server never fetches them. |
+| `lib/profile.ts` | `profileSchema` (nickname ≤ 50 chars; blank becomes `null`), `profileFromProvider` (maps the Google/GitHub name and picture URL, dropping invalid values such as non-`https` URLs), `displayName` (nickname, else username), `initials`. |
+| `lib/avatar.ts` | The trust boundary for uploads: rejects empty files and files over 4 MB before decoding, accepts only JPEG/PNG/WebP/GIF/AVIF/HEIF (never SVG), caps input at ~40 MP, applies EXIF orientation, crops to 512×512, re-encodes as WebP (quality 80), which drops all metadata. `avatarKey` = `avatars/{userId}/{uuid}.webp`. |
+| `lib/image-client.ts` | Browser-only optimization: downscales to ≤ 1024 px and re-encodes as WebP (JPEG fallback) before upload; converts formats the browser can decode but the server can't (e.g. HEIC on Safari). Not trusted. |
+| `lib/storage.ts` | R2 over the S3 API (lazy client, `region: "auto"`). Objects are written with `Cache-Control: public, max-age=31536000, immutable`, safe because every upload gets a new key. Server-only: credentials never reach the browser. |
+| `app/(app)/settings/profile/actions.ts` | `updateProfile`: `requireUser`, Zod validation, then (if a file was sent) process and upload the new avatar **before** saving, so a failure changes nothing; update `users` via Drizzle (deleting the new object if that fails); delete the previous avatar only if it was our own upload for this user; `refresh()`. |
+| `components/app/user-avatar.tsx` | Avatar with initials fallback (also when the image fails to load). Uses `next/image` with `unoptimized` and `referrerPolicy="no-referrer"`: the browser loads R2 and provider pictures directly; the Next.js server never fetches image URLs. |
 | `app/api/auth/[provider]/*` | OAuth start (sets `oauth_state` cookie, 10 min) and callback (verifies state). |
 | `proxy.ts` | Routing by sign-in state: `/` → `/dashboard` when a `session` cookie exists (otherwise the landing page); `/dashboard/*` and `/settings/*` → `/login` when it doesn't. Presence check only; real validation happens in `getCurrentUser()`. |
 | `components/landing/*` | Marketing UI. `hero-preview.tsx` is a static mock, not real data. |
@@ -107,7 +116,7 @@ erDiagram
         varchar password_hash "nullable (OAuth-only users)"
         boolean email_verified
         varchar nickname "nullable, max 50"
-        text profile_image "nullable, https URL"
+        text profile_image "nullable: R2 public URL (upload) or provider picture URL"
         timestamptz created_at
         timestamptz updated_at "set on update by Drizzle"
     }
@@ -151,6 +160,9 @@ erDiagram
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub **OAuth App** (login only) |
 | `GEMINI_API_KEY` | Planned AI service (Gemini). Not used by code yet. |
+| `R2_ACCOUNT_ID`, `R2_ENDPOINT`, `R2_BUCKET_NAME` | Cloudflare R2 bucket (`lib/storage.ts`). `R2_ACCOUNT_ID` is informational; the endpoint already contains it. |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 API token (server-only) |
+| `R2_PUBLIC_URL` | Public base URL of the bucket; avatar URLs are built from it |
 
 ### Development commands
 
@@ -372,7 +384,7 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1 (the suggested defa
 | D12 | **Statuses:** `TODO`, `ASSIGNED`, `IN_PROGRESS`, `IN_REVIEW`, `TESTING`, `DONE`, plus `CANCELLED`. No `BLOCKED` (the `needsAttention` flag covers it). Assigning a `TODO` task moves it to `ASSIGNED` automatically. |
 | D13 | **Leaving a group:** the membership is **deactivated, not deleted**, so tasks keep their creator. Tasks assigned to the leaving member are unassigned; any that were `ASSIGNED` return to `TODO`. |
 | D14 | **Group key:** 2–6 uppercase letters, chosen at creation and suggested from the name. It must not repeat the key of another group the creator belongs to; it is not globally unique, because task references are resolved within one group. It cannot change once the group has tasks. |
-| D15 | **Profile images:** a URL, not an upload. Filled from the Google/GitHub picture at sign-up when available, and editable in profile settings (`https` only). File uploads need a storage service and are a separate, later decision. |
+| D15 | **Profile images (revised 2026-12-03):** uploaded files stored in **Cloudflare R2**, compressed in the browser and re-processed on the server into a 512×512 WebP with metadata removed. Users can no longer paste image URLs. The Google/GitHub picture URL is still used as the default at sign-up, and is replaced by the first upload. |
 
 ### Entity notes
 
@@ -487,6 +499,7 @@ Automated status changes keep an audit trail and can be overridden manually.
 | 7 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
 | 8 | Expired sessions are never cleaned up. |
 | 9 | Landing nav links `#features` and `#how-it-works` have no matching sections. |
+| 10 | Avatars are served from the bucket's `r2.dev` URL, which Cloudflare rate-limits and recommends only for development. Production should use a custom domain on the bucket (only `R2_PUBLIC_URL` changes). Existing avatar URLs in the database would then need rewriting. |
 
 ### Gaps inside the target design (need owner input)
 

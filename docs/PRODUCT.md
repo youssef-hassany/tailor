@@ -52,7 +52,7 @@ People join through an invite link, or by joining a public group.
 | Accounts | Sign in with Google | ✅ |
 | Accounts | Sign in with GitHub (OAuth login only — not the repository integration) | ✅ |
 | Accounts | Email verification for password accounts | 📋 (not specified) |
-| Accounts | Profile: nickname, profile image URL (pre-filled from Google/GitHub) | ✅ |
+| Accounts | Profile: nickname and profile photo upload (compressed, stored in Cloudflare R2; Google/GitHub picture used until you upload one) | ✅ |
 | App shell | Header with user menu (avatar, name, log out) and a welcome dashboard | 🚧 dashboard is a placeholder until groups exist |
 | Groups | Create groups (private or not), invite members, manage roles | 📋 |
 | Skills | Per-group member skill profiles with levels, from a shared skill catalog | 📋 |
@@ -102,6 +102,5 @@ Settled decisions are recorded as D1–D15 in [ARCHITECTURE.md](./ARCHITECTURE.m
 group keys, profile images). Still unresolved:
 
 1. Whether comments, notifications, and email verification belong to the first milestone.
-2. Where uploaded files (e.g. profile images) would be stored, if uploads are added later.
-3. Delivery order after the core domain: GitHub sync first (architecture order) or AI first
+2. Delivery order after the core domain: GitHub sync first (architecture order) or AI first
    (landing-page promise).
