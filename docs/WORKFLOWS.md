@@ -134,9 +134,12 @@ sequenceDiagram
    authorization rules". A group always keeps at least one `OWNER` (D8): the last owner can't
    leave or be demoted, even under concurrent requests (the group row is locked).
 6. **Leave / remove** (D13, D20): after confirmation, the membership is deactivated (`left_at`),
-   not deleted. The only member (always the last owner) is offered "Delete group" instead (D26). 📋 Unassigning the member's tasks comes with tasks (step 4).
-7. **Settings** (admins/owners): name, description, visibility. **Delete** (D17): owners only,
-   after typing the group's name; cascades memberships and invites.
+   not deleted. Their unfinished tasks are unassigned and go back to To do; Done and Cancelled
+   tasks keep them as assignee (work history). The only member (always the last owner) is offered
+   "Delete group" instead (D26).
+7. **Settings** (admins/owners): name, description, visibility, and whether members can create
+   tasks (D9). **Delete** (D17): owners only, after typing the group's name; cascades memberships,
+   invites, skills and tasks.
 8. Every group page calls `requireMembership`; non-members get "not found". Every write goes through
    `lib/groups/service.ts`, which re-checks membership and role in its transaction.
 
@@ -152,41 +155,54 @@ sequenceDiagram
 5. Skills belong to the membership: separate per group, hidden while the member is away and back
    when they rejoin (D25), deleted with the group.
 
-## Planned
+### ✅ Tasks and the board
 
-### 📋 Task lifecycle
+1. **The Tasks tab** (`/groups/{id}/tasks`) is a Kanban board (D31): one column per status, in
+   order To do, Assigned, In progress, In review, Testing, Done, Cancelled. It scrolls sideways.
+   Within a column, cards are sorted by priority, then newest first.
+2. **Cards** show `#number`, title, the start of the description, priority, assignee and when the
+   task was created. Clicking a card (or Enter) opens a window with every detail; the URL becomes
+   `?task=12`, so it can be shared or reloaded.
+3. **Create** ("New task", D9, D27): `ADMIN`/`OWNER` always; a `USER` when the group's
+   `membersCanCreateTasks` setting is on. Only the title is required; priority defaults to Medium;
+   description, difficulty (1–5), estimated hours, deadline and assignee are optional. Admins can
+   assign anyone; a member can only assign the new task to themself. The next per-group `number`
+   is taken from `groups.last_task_number` in the same transaction, so numbers are never reused.
+   No required skills on manual tasks (D32).
+4. **Assign** (D28) in the task window: admins and owners pick any active member or "Unassigned";
+   a member can **take** an unassigned open task or **give back** their own.
+5. **Move** (D29) by dragging a card to another column (mouse; press-and-hold on touch; Space and
+   arrow keys on the keyboard) or with the status picker in the window. Allowed for the assignee,
+   admins and owners. The card moves at once and snaps back if the server refuses, with the reason
+   above the board. While dragging, columns the card can't go to are dimmed.
+6. **Edit / delete** (D30): the creator, admins and owners edit the details; only admins and owners
+   delete (after confirmation). Others cancel a task instead.
+7. Every write goes through `lib/tasks/service.ts`, which re-checks membership and permissions in
+   a transaction. The database also guarantees that the creator and assignee belong to the task's
+   group (composite foreign keys to memberships).
 
 ```mermaid
 stateDiagram-v2
     [*] --> TODO
     TODO --> ASSIGNED: assignee set
+    ASSIGNED --> TODO: assignee removed
     ASSIGNED --> IN_PROGRESS
     IN_PROGRESS --> IN_REVIEW
-    IN_REVIEW --> IN_PROGRESS: changes requested
     IN_REVIEW --> TESTING
     TESTING --> DONE
-    IN_REVIEW --> DONE: PR merged (if group rules allow)
-    ASSIGNED --> TODO: assignee removed
     TODO --> CANCELLED
-    ASSIGNED --> CANCELLED
-    IN_PROGRESS --> CANCELLED
-    DONE --> [*]
-    CANCELLED --> [*]
+    DONE --> IN_PROGRESS: reopened
+    CANCELLED --> TODO: reopened
 ```
 
-Statuses are fixed by decision D12 (no `BLOCKED`; `CANCELLED` added). The exact list of allowed
-manual transitions is finalized when tasks are built in Phase 1. The PDF's "Completed" is `DONE`; "Needs attention"
-is the `needsAttention` flag, not a status. Set `startedAt` / `completedAt` on
-entering `IN_PROGRESS` / `DONE`. A manual status change always wins over automation.
+Statuses are fixed by D12. Moves are free in both directions (D29), with two guards: a task needs
+an assignee to go past To do (except to Cancelled), and removing the assignee from an unfinished
+task sends it back to To do. `startedAt` is set the first time a task enters In progress;
+`completedAt` is set on entering Done and cleared when it's reopened. The PDF's "Completed" is
+`DONE`; "Needs attention" is the `needsAttention` flag (D4, not shown in the UI yet). Later, a
+manual status change will win over GitHub automation.
 
-### 📋 Manual task creation
-
-1. An `ADMIN`/`OWNER`, or a `USER` when the group's `membersCanCreateTasks` setting is on, fills in title,
-   description, priority, and deadline (plus optional difficulty and estimated hours).
-2. Validate input; if an assignee is given, verify they are a member of the same group.
-3. Save the `Task` in the group's workspace with `source = MANUAL` and
-   `createdByMembership` = the caller's membership. Allocate the next per-group `number` in the
-   same transaction (this applies to every task source).
+## Planned
 
 ### 📋 AI task generation
 

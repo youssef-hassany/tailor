@@ -75,7 +75,8 @@ export function assignError(
   assigneeId: string | null,
 ): string | null {
   if (hasRole(actor.role, "ADMIN")) return null;
-  if (assigneeId === actor.userId && task.assignedTo === null) {
+  if (assigneeId === actor.userId) {
+    if (task.assignedTo !== null) return "Someone else is on this task. Ask an admin to reassign it.";
     return isFinished(task.status) ? "This task is already closed." : null;
   }
   if (assigneeId === null && task.assignedTo === actor.userId) return null;

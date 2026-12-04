@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   numeric,
@@ -15,8 +16,7 @@ import {
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
-import { users } from "./auth";
-import { groups } from "./groups";
+import { groupMemberships, groups } from "./groups";
 
 // D12: board order. No BLOCKED; "needs attention" is a flag (D4).
 export const taskStatus = pgEnum("task_status", [
@@ -54,10 +54,12 @@ export const tasks = pgTable(
     // A calendar day, not an instant, so it doesn't shift between time zones.
     deadline: date("deadline", { mode: "string" }),
     source: taskSource("source").notNull().default("MANUAL"),
-    // Users, not membership rows: memberships are deactivated, never deleted
-    // (D13), and the service checks that an assignee is an active member.
-    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
-    assignedTo: uuid("assigned_to").references(() => users.id, { onDelete: "set null" }),
+    // The creator's and assignee's memberships in this group: (group_id,
+    // created_by) and (group_id, assigned_to) reference group_memberships, so
+    // the database guarantees both belong to the task's group. Memberships are
+    // deactivated, never deleted (D13); the service checks an assignee is active.
+    createdBy: uuid("created_by"),
+    assignedTo: uuid("assigned_to"),
     needsAttention: boolean("needs_attention").notNull().default(false), // D4
     startedAt: timestamp("started_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
@@ -69,6 +71,16 @@ export const tasks = pgTable(
   },
   (t) => [
     unique("tasks_group_number_key").on(t.groupId, t.number),
+    foreignKey({
+      name: "tasks_created_by_membership_fk",
+      columns: [t.createdBy, t.groupId],
+      foreignColumns: [groupMemberships.userId, groupMemberships.groupId],
+    }),
+    foreignKey({
+      name: "tasks_assigned_to_membership_fk",
+      columns: [t.assignedTo, t.groupId],
+      foreignColumns: [groupMemberships.userId, groupMemberships.groupId],
+    }),
     index("tasks_group_status_idx").on(t.groupId, t.status),
     index("tasks_assigned_to_idx").on(t.assignedTo),
     check("tasks_title_not_blank", sql`length(btrim(${t.title})) > 0`),

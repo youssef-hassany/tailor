@@ -28,9 +28,9 @@ export async function listBoardTasks(groupId: string) {
       createdAt: tasks.createdAt,
       updatedAt: tasks.updatedAt,
       createdBy: tasks.createdBy,
-      createdByName: sql<string | null>`coalesce(${creator.nickname}, ${creator.username})`,
+      createdByName: sql<string | null>`coalesce(nullif(btrim(${creator.nickname}), ''), ${creator.username})`,
       assignedTo: tasks.assignedTo,
-      assigneeName: sql<string | null>`coalesce(${assignee.nickname}, ${assignee.username})`,
+      assigneeName: sql<string | null>`coalesce(nullif(btrim(${assignee.nickname}), ''), ${assignee.username})`,
       assigneeImage: assignee.profileImage,
     })
     .from(tasks)

@@ -86,6 +86,10 @@ describe.skipIf(!url)("tasks (database)", () => {
     const { g, owner } = await team();
     const stranger = await newUser("stranger");
     await expect(svc.createTask(owner, g, { ...blank, title: "x" }, stranger)).rejects.toThrow(/must be a member/);
+    // The database enforces it too, through the membership foreign key.
+    await expect(
+      pool.query("INSERT INTO tasks (group_id, number, title, assigned_to) VALUES ($1, 99, 'x', $2)", [g, stranger]),
+    ).rejects.toThrow(/tasks_assigned_to_membership_fk/);
   });
 
   it("lets members take an open task and give it back, but not assign others (D28)", async () => {
@@ -96,7 +100,7 @@ describe.skipIf(!url)("tasks (database)", () => {
     await expect(svc.assignTask(member, g, t.id, other)).rejects.toThrow(/Only admins/);
     await svc.assignTask(member, g, t.id, member);
     expect(await taskByNumber(g, 1)).toMatchObject({ assignedTo: member, status: "ASSIGNED" });
-    await expect(svc.assignTask(other, g, t.id, other)).rejects.toThrow(/Only admins/);
+    await expect(svc.assignTask(other, g, t.id, other)).rejects.toThrow(/Someone else is on this task/);
     await svc.assignTask(member, g, t.id, null);
     expect(await taskByNumber(g, 1)).toMatchObject({ assignedTo: null, status: "TODO" });
   });

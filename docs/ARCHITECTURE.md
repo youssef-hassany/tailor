@@ -50,8 +50,10 @@ app/
     settings/profile/        Profile settings page + updateProfile server action
     groups/actions.ts        Server actions for groups, members, invites (thin; call lib/groups/service)
     groups/skill-actions.ts  Server actions for member skills (call lib/skills/service)
+    groups/task-actions.ts   Server actions for tasks (call lib/tasks/service)
     groups/new/, browse/     Create a group; browse and join public groups
-    groups/[groupId]/        layout (header + tabs), overview, members (+ invites), settings (+ delete)
+    groups/[groupId]/        layout (header + tabs), overview, tasks (board), members (+ invites),
+                             settings (+ delete)
     invite/[token]/          Invite landing page with a Join button
   not-found.tsx              404 page (also for groups you aren't a member of)
   api/auth/[provider]/
@@ -63,6 +65,8 @@ components/
   auth/                      login-form, signup-form, oauth-buttons, auth-form-with-next (?next=)
   groups/                    group-form, group-badges, group-tabs, member-controls, invite-panel, join forms
   skills/                    skill-chips, skills-editor (dialog: add, change level, remove)
+  tasks/                     task-board (Kanban, @dnd-kit drag and drop), task-card, task-form,
+                             task-details-dialog, task-badges
   landing/                   navbar, mobile-nav, hero, hero-preview (static mock data), logo, ai-highlight
   ui/                        shadcn primitives: button, input, label, sheet, alert-dialog, badge, dialog
 lib/
@@ -71,6 +75,7 @@ lib/
   groups/                    rules (pure permissions), schemas (Zod), service (transactional writes),
                              queries (reads), invites (token helpers)
   skills/                    rules (who edits, levels, limits), schemas, service, queries
+  tasks/                     rules (permissions, status moves), schemas, service, queries (board)
   safe-next.ts               safeNext(): only same-site paths for ?next= redirects
   action-state.ts, format.ts Form action state type; relativeTime()
   session.ts                 createSession, deleteSession, getCurrentUser
@@ -83,7 +88,7 @@ lib/
   upload-limits.ts           MAX_UPLOAD_BYTES (4 MB), shared by browser and server
   site-config.ts             Marketing copy and nav links
   utils.ts                   cn() helper
-db/schema/                   Drizzle table definitions (auth.ts, groups.ts, skills.ts; index.ts re-exports)
+db/schema/                   Drizzle table definitions (auth.ts, groups.ts, skills.ts, tasks.ts; index.ts re-exports)
 db/migrations/               drizzle-kit migrations + meta/ snapshots
 drizzle.config.ts            drizzle-kit config (loads .env like Next.js)
 vitest.config.mts            Vitest config
@@ -101,6 +106,9 @@ proxy.ts                     Next 16 "proxy" (formerly middleware): routing by s
 | `lib/groups/service.ts` | Every group write, each in a transaction that checks the actor's active membership. Membership changes lock the group row (`SELECT … FOR UPDATE`) so concurrent requests can't leave a group without an owner. Throws `GroupError` with a user-safe message; non-members get `NOT_FOUND`. |
 | `lib/groups/queries.ts` | Page reads: my groups, a group for a member (`cache`d per request), members, active invites, public groups, invite lookup. |
 | `lib/skills/service.ts` | Member skill writes in transactions: checks the actor (the member or an OWNER, D22), finds or creates the catalog skill ignoring case, adds or updates the level, and enforces the 30-skill limit while holding a lock on the membership row. |
+| `lib/tasks/rules.ts` | Pure task rules, unit-tested: who creates (D9), edits and deletes (D30), assigns or takes (D28) and moves (D29) a task; the status after (un)assigning; `startedAt`/`completedAt` bookkeeping. The board uses the same rules to decide which cards can be dragged. |
+| `lib/tasks/service.ts` | Every task write in a transaction: checks the actor's membership, locks the task row, applies the rules. Creating locks the group row and takes the next `last_task_number`; assigning locks it too, so an assignee can't leave halfway. Tasks are addressed by `(groupId, taskId)`. |
+| `components/tasks/task-board.tsx` | The Kanban board: `@dnd-kit/core` (mouse, touch press-and-hold, keyboard), drops follow the pointer, `useOptimistic` moves that snap back on refusal, `?task=` for the open card. |
 | `lib/safe-next.ts` | `safeNext()`: the `?next=` destination after sign-in, limited to paths on this site (no `//host`, `/\\host`, schemes or control characters); else `/dashboard`. |
 | `db/schema/` | Source of truth for table definitions; `npm run db:generate` turns changes into migrations. |
 | `lib/password.ts` | scrypt (N=2¹⁷, r=8, p=1, 64-byte key, 16-byte salt), stored as `salt:hash` hex; constant-time compare. |
@@ -124,7 +132,8 @@ original hand-written schema and is idempotent, so it can be recorded on a datab
 has these tables. `0001_users_timestamptz` converts the `users` timestamps, `0002_user_profile`
 adds the profile, `0003_groups` adds groups, memberships and invites, and `0004_drop_group_key`
 removes the dropped group key (D14). `0005_skills` adds the skill catalog and member skills;
-`0006_seed_skills` seeds the catalog.
+`0006_seed_skills` seeds the catalog. `0007_tasks` adds tasks and `groups.last_task_number`;
+`0008_task_membership_fks` points the task's creator and assignee at memberships of its group.
 
 ```mermaid
 erDiagram
@@ -163,7 +172,8 @@ erDiagram
         varchar name "1-100 chars, not blank"
         text description "nullable"
         boolean is_private "default true (D7)"
-        boolean members_can_create_tasks "default false (D9), used from step 4"
+        boolean members_can_create_tasks "default false (D9)"
+        integer last_task_number "default 0; last #number handed out (D2)"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -197,6 +207,26 @@ erDiagram
         timestamptz created_at
         timestamptz updated_at
     }
+    TASKS {
+        uuid id PK
+        uuid group_id FK "ON DELETE CASCADE"
+        integer number "UNIQUE (group_id, number); never reused"
+        varchar title "1-200 chars, not blank"
+        text description "nullable"
+        enum status "task_status: TODO ... DONE, CANCELLED (D12)"
+        enum priority "task_priority: LOW | MEDIUM | HIGH | URGENT"
+        smallint difficulty "nullable, 1-5"
+        numeric estimated_hours "nullable, (0, 10000], 1 decimal"
+        date deadline "nullable, a calendar day"
+        enum source "task_source: MANUAL | AI | GITHUB"
+        uuid created_by "nullable; with group_id -> membership"
+        uuid assigned_to "nullable; with group_id -> membership"
+        boolean needs_attention "default false (D4)"
+        timestamptz started_at "first move to IN_PROGRESS"
+        timestamptz completed_at "entering DONE; cleared on reopen"
+        timestamptz created_at
+        timestamptz updated_at
+    }
 ```
 
 ### Authentication and authorization rules (current)
@@ -222,6 +252,9 @@ erDiagram
   touch OWNERs; an OWNER can do anything; a group never has zero owners; only OWNERs delete a group
   (typing its name). Leaving or removal sets `left_at`; rejoining reactivates the membership as USER.
 - **Member skills (D22):** the member themself and OWNERs edit them; every member can see them.
+- **Tasks (D9, D27–D30):** every member sees the group's tasks. ADMIN/OWNER create, edit, assign,
+  move and delete any task; a USER creates tasks when `membersCanCreateTasks` is on, edits tasks they
+  created, takes an unassigned task or gives back their own, and moves tasks assigned to them.
 - **Sign-in redirects:** `?next=` is honored only for same-site paths (`safeNext`).
 
 ### Environment variables
@@ -438,13 +471,13 @@ Column types above are conceptual; concrete SQL types are chosen in migrations. 
 
 ### Owner decisions (2026-12-03)
 
-D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before Phase 1 step 2; D21–D25 before step 3; D26 after (suggested defaults accepted in each case, except where marked as the owner's choice or revised).
+D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before Phase 1 step 2; D21–D25 before step 3; D26 after; D27–D32 before step 4 (suggested defaults accepted in each case, except where marked as the owner's choice or revised).
 
 | # | Decision |
 |---|---|
 | D1 | **Data layer:** Drizzle ORM (`drizzle-orm/node-postgres`) with `drizzle-kit` for tracked migrations. |
 | D2 | **Task identifier (revised 2026-12-03):** `Task.number` is a per-group sequence (`UNIQUE(groupId, number)`), shown as `#123` inside the group. There is no group key prefix (see D14). |
-| D3 | **Required skills:** a `TaskSkill` table (`taskId`, `skillId`, `minLevel`). Gemini may suggest skills; a person approves them. |
+| D3 | **Required skills:** a `TaskSkill` table (`taskId`, `skillId`, `minLevel`). Gemini may suggest skills; a person approves them. *Revised by D32: not used for manual tasks; revisit with the AI phase.* |
 | D4 | **Status naming:** the PDF's "Completed" is `DONE`. "Needs attention" is a boolean flag `Task.needsAttention`, not a status. |
 | D5 | **User auth fields stay:** `email`, `password_hash`, `email_verified`, `sessions`, and `oauth_accounts` remain; `nickname` and `profileImage` are added. |
 | D6 | **Joining a group:** by **invite link** — an expiring token that an `ADMIN`/`OWNER` creates and shares. No email sending. Email invites may come later. |
@@ -454,11 +487,11 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before P
 | D10 | **Scales:** `priority` is `LOW` / `MEDIUM` / `HIGH` / `URGENT`; `difficulty` is an integer 1–5. |
 | D11 | **Scales:** `GroupMemberSkill.level` and `TaskSkill.minLevel` are integers 1–5; `qualificationScore` is an optional integer 0–100 set by admins. |
 | D12 | **Statuses:** `TODO`, `ASSIGNED`, `IN_PROGRESS`, `IN_REVIEW`, `TESTING`, `DONE`, plus `CANCELLED`. No `BLOCKED` (the `needsAttention` flag covers it). Assigning a `TODO` task moves it to `ASSIGNED` automatically. |
-| D13 | **Leaving a group:** the membership is **deactivated, not deleted**, so tasks keep their creator. Tasks assigned to the leaving member are unassigned; any that were `ASSIGNED` return to `TODO`. |
+| D13 | **Leaving a group:** the membership is **deactivated, not deleted**, so tasks keep their creator. Their unfinished tasks are unassigned and return to `TODO` (D29); `DONE` and `CANCELLED` tasks keep them as assignee, as work history. |
 | D14 | **No group key (revised 2026-12-03):** the earlier `Group.key` task-ID prefix (e.g. `TKT-123`) was dropped as unnecessary complexity for users. Migration `0004` removes the column. GitHub activity is matched to tasks only through explicit links, not by IDs written in branch names or commits. |
 | D15 | **Profile images (revised 2026-12-03):** uploaded files stored in **Cloudflare R2**, compressed in the browser and re-processed on the server into a 512×512 WebP with metadata removed. Users can no longer paste image URLs. The Google/GitHub picture URL is still used as the default at sign-up, and is replaced by the first upload. |
 | D16 | **Invite links** last 7 days and can be used by anyone, any number of times, until they expire or an `ADMIN`/`OWNER` revokes them. Only a hash of the token is stored, so a link is shown once, when it is created. |
-| D17 | **Deleting a group:** only an `OWNER`, after typing the group's name to confirm. It is a hard delete: memberships, invites (and later tasks) are removed with it. |
+| D17 | **Deleting a group:** only an `OWNER`, after typing the group's name to confirm. It is a hard delete: memberships, invites, skills and tasks are removed with it. |
 | D18 | **Group URLs** use the group's id (`/groups/{id}`), since group names are not unique. |
 | D19 | **Creating groups:** any signed-in user, no limit. |
 | D20 | **Leaving or removing** a member, and deleting a group, ask for confirmation first. |
@@ -468,6 +501,12 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before P
 | D24 | **Limits:** at most 30 skills per member per group; skill names up to 40 characters. |
 | D25 | **Leaving keeps skills:** they stay with the inactive membership (hidden) and return if the member rejoins, like the qualification score. |
 | D26 | **The only member leaving (owner's choice):** the last owner can't leave (D8), so when they are also the only member, "Leave group" offers to delete the group instead, with the usual name confirmation (D17). The server refuses if someone else has joined in the meantime. |
+| D27 | **Creating a task:** only the title is required; priority defaults to `MEDIUM`; description, difficulty (1–5), estimated hours, deadline (a calendar date) and assignee are optional. |
+| D28 | **Assigning:** `ADMIN`/`OWNER` assign any active member, or unassign. A `USER` can take an unassigned, unfinished task for themself, or give back a task assigned to them. |
+| D29 | **Status moves:** the assignee, `ADMIN` and `OWNER` change status, in any direction. A task needs an assignee to go past `TODO` (except to `CANCELLED`); removing the assignee from an unfinished task returns it to `TODO`. `DONE` and `CANCELLED` can be reopened. `startedAt` is set on the first move to `IN_PROGRESS`; `completedAt` on entering `DONE`, cleared on reopening. |
+| D30 | **Editing and deleting:** the creator, `ADMIN` and `OWNER` edit; only `ADMIN` and `OWNER` delete (hard delete, after confirmation). Task numbers are never reused. |
+| D31 | **Task list as a Kanban board (owner's choice):** one column per status, drag and drop between columns to change status. Cards show the title, the start of the description, assignee, priority and creation date; clicking a card opens a window with every detail. |
+| D32 | **No required skills on manual tasks (owner's choice):** skills feed the AI recommendations only; `TaskSkill` is not created now (revises D3 for manual tasks). |
 
 ### Entity notes
 
@@ -480,8 +519,8 @@ D1–D5 were decided before Phase 0; D6–D15 before Phase 1; D16–D20 before P
 | `GroupMembership` | **PK `(userId, groupId)`** | Group-specific role `OWNER` / `ADMIN` / `USER`; optional `qualificationScore`. A user can belong to many groups with different roles. |
 | `Skill` | `name` unique ignoring case | Global canonical catalog (React, TypeScript, PostgreSQL…), D21. |
 | `GroupMemberSkill` | **PK `(userId, groupId, skillId)`** | Skill `level` for one membership. Skills belong to a membership, so a person's profile can differ per group. |
-| `Task` | `id`; FK `groupId`; **UNIQUE `(groupId, number)`** | Belongs to exactly one group. `createdByMembership` and `assignedToMembership` reference memberships of that group. `priority` and `difficulty` are independent. `needsAttention` flags tasks that need review (e.g. PR closed unmerged) in any status (D4). |
-| `TaskSkill` | **PK `(taskId, skillId)`** | Skills a task requires, with `minLevel`. Input to the assignment engine (D3). |
+| `Task` | `id`; FK `groupId`; **UNIQUE `(groupId, number)`** | Belongs to exactly one group. `createdByMembership` and `assignedToMembership` reference memberships of that group (implemented as `created_by`/`assigned_to` with composite FKs `(user_id, group_id)` to `group_memberships`). `priority` and `difficulty` are independent. `needsAttention` flags tasks that need review (e.g. PR closed unmerged) in any status (D4). |
+| `TaskSkill` | **PK `(taskId, skillId)`** | Skills a task requires, with `minLevel`. Not used for manual tasks (D32); revisit with the AI phase. |
 
 **GitHub integration**
 
@@ -573,12 +612,12 @@ Automated status changes keep an audit trail and can be overridden manually.
 
 | # | Gap |
 |---|---|
-| 1 | No domain tables yet for tasks, GitHub entities, webhook events (groups, memberships and skills exist). |
+| 1 | No domain tables yet for GitHub entities or webhook events (groups, memberships, skills and tasks exist). |
 | 2 | GitHub is used only as an **OAuth App for login**. The target requires a **GitHub App** installed per group — different credentials and flow. |
 | 3 | No Gemini client or AI service code (`GEMINI_API_KEY` is set but unused). |
 | 4 | No background job / queue infrastructure. |
 | 5 | No module boundaries yet; legacy auth SQL is inline in `lib/` and server actions (raw `pool`, not Drizzle). |
-| 6 | Leaving or removal doesn't unassign tasks yet (D13); that comes with the tasks table in step 4. |
+| 6 | The `needsAttention` flag (D4) exists on tasks but isn't shown or set anywhere yet; GitHub sync will set it. |
 | 7 | Password accounts have no email-verification flow (`email_verified` stays `false`). |
 | 8 | Expired sessions are never cleaned up. |
 | 9 | Landing nav links `#features` and `#how-it-works` have no matching sections. |

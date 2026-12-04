@@ -66,7 +66,7 @@ describe("assignError (D28)", () => {
 
   it("stops members from assigning others or taking someone's task", () => {
     expect(assignError(member, open, "x")).toMatch(/Only admins/);
-    expect(assignError(member, { assignedTo: "x", status: "ASSIGNED" }, "m")).toMatch(/Only admins/);
+    expect(assignError(member, { assignedTo: "x", status: "ASSIGNED" }, "m")).toMatch(/Someone else is on this task/);
     expect(assignError(member, { assignedTo: "x", status: "ASSIGNED" }, null)).toMatch(/Only admins/);
   });
 
