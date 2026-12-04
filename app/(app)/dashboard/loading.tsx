@@ -13,7 +13,7 @@ export default function Loading() {
       </div>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {Array.from({ length: 6 }, (_, i) => (
-          <CardSkeleton key={i} className="h-36" />
+          <CardSkeleton key={i} className="h-60 rounded-2xl" />
         ))}
       </div>
     </LoadingRegion>
