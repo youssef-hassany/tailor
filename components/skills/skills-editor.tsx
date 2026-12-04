@@ -4,6 +4,7 @@ import { Plus, X } from "lucide-react";
 import { useActionState } from "react";
 import { removeSkillAction, setSkillAction } from "@/app/(app)/groups/skill-actions";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Dialog,
   DialogContent,
@@ -102,7 +103,7 @@ function AddSkill({ groupId, userId }: Target) {
           <LevelOptions />
         </select>
         <Button type="submit" size="sm" disabled={pending}>
-          <Plus className="size-4" />
+          {pending ? <Spinner /> : <Plus className="size-4" />}
           Add
         </Button>
       </div>
@@ -115,7 +116,8 @@ function AddSkill({ groupId, userId }: Target) {
 function LevelSelect({ groupId, userId, skill }: Target & { skill: MemberSkill }) {
   const [state, action, pending] = useActionState(setSkillAction, undefined);
   return (
-    <form action={action}>
+    <form action={action} className="flex items-center gap-2">
+      {pending && <Spinner className="text-muted-foreground" />}
       <input type="hidden" name="groupId" value={groupId} />
       <input type="hidden" name="userId" value={userId} />
       <input type="hidden" name="name" value={skill.name} />
@@ -150,7 +152,7 @@ function RemoveSkill({ groupId, userId, skill }: Target & { skill: MemberSkill }
         aria-label={`Remove ${skill.name}`}
         title={state?.error ?? `Remove ${skill.name}`}
       >
-        <X className="size-4" />
+        {pending ? <Spinner /> : <X className="size-4" />}
       </Button>
     </form>
   );

@@ -173,13 +173,29 @@ describe.skipIf(!url)("group services (database)", () => {
     const g = await newGroup(owner);
     await svc.acceptInvite(member, (await svc.createInvite(owner, g)).token);
 
-    const input = { name: "Renamed", description: "x", isPrivate: false };
+    const input = { name: "Renamed", description: "x", isPrivate: false, membersCanCreateTasks: true };
     await expect(svc.updateGroup(member, g, input)).rejects.toThrow(/Only admins and owners/);
     await expect(svc.setQualificationScore(member, g, owner, 50)).rejects.toThrow(/Only admins and owners/);
 
     await svc.updateGroup(owner, g, input);
     const after = await q.getGroupForMember(g, owner);
-    expect(after).toMatchObject({ name: "Renamed", description: "x", isPrivate: false });
+    expect(after).toMatchObject({ name: "Renamed", description: "x", isPrivate: false, membersCanCreateTasks: true });
+  });
+
+  it("lets the only member delete the group instead of leaving, unless someone joined (D26)", async () => {
+    const owner = await newUser("sole-o");
+    const g = await newGroup(owner);
+    const name = (await q.getGroupForMember(g, owner))!.name;
+
+    const guest = await newUser("sole-g");
+    await svc.acceptInvite(guest, (await svc.createInvite(owner, g)).token);
+    await expect(svc.deleteGroup(owner, g, name, { onlyIfSoleMember: true })).rejects.toThrow(
+      /Someone else has joined/,
+    );
+
+    await svc.removeMember(owner, g, guest); // back to one active member
+    await svc.deleteGroup(owner, g, name, { onlyIfSoleMember: true });
+    expect(await q.getGroupForMember(g, owner)).toBeNull();
   });
 
   it("deletes a group only for an owner who types its exact name (D17)", async () => {

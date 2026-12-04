@@ -56,7 +56,7 @@ People join through an invite link, or by joining a public group.
 | App shell | Header with user menu (avatar, name, log out); dashboard lists your groups | ✅ |
 | Groups | Create groups (private or public), browse and join public groups, invite links (7 days, revocable), roles, qualification scores, remove/leave, settings, delete | ✅ |
 | Skills | Per-group member skills with levels 1–5, from a shared catalog anyone can add to; edited by the member and the group's owners | ✅ |
-| Tasks | Manual task creation, editing, status workflow, assignment | 📋 |
+| Tasks | Kanban board per group with drag and drop between statuses; task cards and a details window; manual creation, editing, assignment (or taking a task), deletion | ✅ |
 | AI | Generate task proposals from a goal with Gemini, with review/approval | 📋 |
 | AI | Ranked, explained assignee recommendations, confirmed by an admin | 📋 |
 | GitHub | Install the Tailor GitHub App for a group (one per group), select repositories (each repo in one group only) | 📋 |
@@ -83,8 +83,8 @@ People join through an invite link, or by joining a public group.
 ## Task concepts
 
 - **Source:** `MANUAL`, `AI`, or `GITHUB`.
-- **Status (suggested):** `TODO` → `ASSIGNED` → `IN_PROGRESS` → `IN_REVIEW` → `TESTING` → `DONE`.
-  plus `CANCELLED`. Assigning a `TODO` task moves it to `ASSIGNED`.
+- **Status:** `TODO` → `ASSIGNED` → `IN_PROGRESS` → `IN_REVIEW` → `TESTING` → `DONE`, plus
+  `CANCELLED`. Assigning a `TODO` task moves it to `ASSIGNED`; the board columns follow this order.
 - **Priority vs. difficulty:** independent. Priority = business importance; difficulty = technical
   effort. A task can be high-priority and easy, or hard and low-priority.
 - **Assignee:** must be a member of the task's group.
@@ -92,12 +92,12 @@ People join through an invite link, or by joining a public group.
   through explicit issue and pull-request links.
 - **Status naming:** "Completed" in the architecture diagram means `DONE`. "Needs attention" is a
   flag on the task, not a status, so a task can be flagged in any status.
-- **Required skills:** each task can list the skills it needs, with a minimum level. AI may suggest
-  them; a person approves them.
+- **Skills:** manual tasks have no required skills (D32). Member skills feed the AI assignee
+  recommendations later; whether AI tasks list required skills is decided with the AI phase.
 
 ## Open product decisions
 
-Settled decisions are recorded as D1–D25 in [ARCHITECTURE.md](./ARCHITECTURE.md#owner-decisions-2026-12-03)
+Settled decisions are recorded as D1–D32 in [ARCHITECTURE.md](./ARCHITECTURE.md#owner-decisions-2026-12-03)
 (joining by invite link, group privacy, owners, task permissions, scales, statuses, leaving a group,
 profile images, invites, group deletion). Still unresolved:
 

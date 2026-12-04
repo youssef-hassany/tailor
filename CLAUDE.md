@@ -12,7 +12,7 @@ Tailor is a group-based task platform: manual, AI-generated, and GitHub-imported
 - Flows (auth, tasks, AI, GitHub import, webhooks): `docs/WORKFLOWS.md`
 
 **Current state:** the landing page, authentication, user profiles, groups (memberships,
-invites, roles), and member skills exist. Everything else in the docs is
+invites, roles), member skills, and manual tasks (Kanban board) exist. Everything else in the docs is
 planned. Never assume a planned entity, table, or module exists; check the code.
 
 ## Commands

@@ -1,4 +1,8 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import { buttonVariants } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
 function GoogleIcon() {
@@ -43,6 +47,15 @@ const providers = [
 ] as const;
 
 export function OAuthButtons({ next }: { next?: string }) {
+  // The provider redirect takes a moment: show which button was clicked.
+  const [clicked, setClicked] = useState<string | null>(null);
+  useEffect(() => {
+    // Coming back with the Back button can restore this page as it was left
+    // (bfcache); re-enable the buttons then.
+    const reset = (e: PageTransitionEvent) => e.persisted && setClicked(null);
+    window.addEventListener("pageshow", reset);
+    return () => window.removeEventListener("pageshow", reset);
+  }, []);
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3" role="separator">
@@ -58,14 +71,15 @@ export function OAuthButtons({ next }: { next?: string }) {
           <a
             key={name}
             href={next ? `${href}?next=${encodeURIComponent(next)}` : href}
+            onClick={() => setClicked(name)}
+            aria-disabled={clicked !== null}
             className={cn(
               buttonVariants({ variant: "outline", size: "lg" }),
               "relative w-full justify-center font-medium",
+              clicked !== null && "pointer-events-none opacity-70",
             )}
           >
-            <span className="absolute left-4">
-              <Icon />
-            </span>
+            <span className="absolute left-4">{clicked === name ? <Spinner className="size-5" /> : <Icon />}</span>
             Continue with {name}
           </a>
         ))}

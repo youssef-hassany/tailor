@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import { cache } from "react";
-import { groupInvites, groupMemberships, groups, users } from "@/db/schema";
+import { groupInvites, groupMemberships, groups, tasks, users } from "@/db/schema";
 import { db } from "@/lib/db";
 import { hashInviteToken, inviteState } from "@/lib/groups/invites";
 
@@ -11,7 +11,15 @@ const activeMembers = sql<number>`(
   WHERE m.group_id = ${groups.id} AND m.left_at IS NULL
 )`;
 
-/** The groups a user is an active member of, with their role in each. */
+const taskCount = (where: ReturnType<typeof sql>) => sql<number>`(
+  SELECT count(*)::int FROM ${tasks} t WHERE t.group_id = ${groups.id} AND ${where}
+)`;
+
+/**
+ * The groups a user is an active member of, with their role in each and
+ * task counts for the dashboard: progress (done of all but cancelled) and
+ * the unfinished tasks assigned to the user.
+ */
 export async function listMyGroups(userId: string) {
   return db
     .select({
@@ -21,11 +29,42 @@ export async function listMyGroups(userId: string) {
       isPrivate: groups.isPrivate,
       role: groupMemberships.role,
       memberCount: activeMembers,
+      taskCount: taskCount(sql`t.status <> 'CANCELLED'`),
+      doneCount: taskCount(sql`t.status = 'DONE'`),
+      myOpenCount: taskCount(sql`t.assigned_to = ${userId} AND t.status NOT IN ('DONE', 'CANCELLED')`),
     })
     .from(groupMemberships)
     .innerJoin(groups, eq(groups.id, groupMemberships.groupId))
     .where(and(eq(groupMemberships.userId, userId), isNull(groupMemberships.leftAt)))
     .orderBy(asc(sql`lower(${groups.name})`));
+}
+
+/** Up to `limit` active members per group (owners first) for avatar stacks. */
+export async function listMemberPreviews(groupIds: string[], limit = 4) {
+  if (groupIds.length === 0) return new Map<string, { name: string; image: string | null }[]>();
+  const ranked = db
+    .select({
+      groupId: groupMemberships.groupId,
+      name: sql<string>`coalesce(nullif(btrim(${users.nickname}), ''), ${users.username})`.as("name"),
+      image: users.profileImage,
+      rank: sql<number>`row_number() over (
+        partition by ${groupMemberships.groupId}
+        order by ${groupMemberships.role} desc, ${groupMemberships.joinedAt}
+      )`.as("rank"),
+    })
+    .from(groupMemberships)
+    .innerJoin(users, eq(users.id, groupMemberships.userId))
+    .where(and(inArray(groupMemberships.groupId, groupIds), isNull(groupMemberships.leftAt)))
+    .as("ranked");
+  const rows = await db.select().from(ranked).where(lte(ranked.rank, limit)).orderBy(ranked.rank);
+
+  const byGroup = new Map<string, { name: string; image: string | null }[]>();
+  for (const r of rows) {
+    const list = byGroup.get(r.groupId) ?? [];
+    list.push({ name: r.name, image: r.image });
+    byGroup.set(r.groupId, list);
+  }
+  return byGroup;
 }
 
 /**

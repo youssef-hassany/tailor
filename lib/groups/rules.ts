@@ -61,7 +61,7 @@ export function removeError(actor: Member, target: Member): string | null {
 /** Why `member` may not leave, or null if allowed (D8: never zero owners). */
 export function leaveError(member: Member, ownerCount: number): string | null {
   if (member.role === "OWNER" && ownerCount <= 1) {
-    return "You're the only owner. Make someone else an owner before leaving.";
+    return "You're the only owner. Make someone else an owner in Members before leaving.";
   }
   return null;
 }

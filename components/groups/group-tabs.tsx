@@ -9,6 +9,7 @@ export function GroupTabs({ groupId, canManage }: { groupId: string; canManage: 
   const base = `/groups/${groupId}`;
   const tabs = [
     { href: base, label: "Overview" },
+    { href: `${base}/tasks`, label: "Tasks" },
     { href: `${base}/members`, label: "Members" },
     ...(canManage ? [{ href: `${base}/settings`, label: "Settings" }] : []),
   ];

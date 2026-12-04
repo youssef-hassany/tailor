@@ -50,6 +50,20 @@
       "when": 1796334048421,
       "tag": "0006_seed_skills",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796340476191,
+      "tag": "0007_tasks",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796342184220,
+      "tag": "0008_task_membership_fks",
+      "breakpoints": true
     }
   ]
 }

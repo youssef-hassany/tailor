@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { FormAction } from "@/lib/action-state";
@@ -11,7 +12,13 @@ import { cn } from "@/lib/utils";
 type Props = {
   action: FormAction;
   /** Current values when editing; omitted when creating. */
-  group?: { id: string; name: string; description: string | null; isPrivate: boolean };
+  group?: {
+    id: string;
+    name: string;
+    description: string | null;
+    isPrivate: boolean;
+    membersCanCreateTasks: boolean;
+  };
   submitLabel: string;
   pendingLabel: string;
 };
@@ -69,10 +76,32 @@ export function GroupForm({ action: formAction, group, submitLabel, pendingLabel
         />
       </fieldset>
 
+      {group && (
+        // D9: settings only. Admins and owners can always create tasks.
+        <fieldset className="space-y-2">
+          <legend className="mb-2 text-sm font-medium">Tasks</legend>
+          <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 has-checked:border-primary/50 has-checked:bg-primary/5">
+            <input
+              type="checkbox"
+              name="membersCanCreateTasks"
+              defaultChecked={group.membersCanCreateTasks}
+              className="mt-1 accent-primary"
+            />
+            <span>
+              <span className="block text-sm font-medium">Members can create tasks</span>
+              <span className="block text-sm text-muted-foreground">
+                Admins and owners can always create tasks. Turn this on to let every member add them.
+              </span>
+            </span>
+          </label>
+        </fieldset>
+      )}
+
       {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
 
       <div className="flex items-center gap-3">
         <Button type="submit" disabled={pending}>
+          {pending && <Spinner />}
           {pending ? pendingLabel : submitLabel}
         </Button>
         {state?.ok && !pending && <p className="text-sm text-muted-foreground">Saved.</p>}
@@ -91,7 +120,7 @@ function VisibilityOption(props: {
     <label
       className={cn(
         "flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3",
-        "has-checked:border-foreground/40 has-checked:bg-muted/50",
+        "has-checked:border-primary/50 has-checked:bg-primary/5",
       )}
     >
       <input
@@ -99,7 +128,7 @@ function VisibilityOption(props: {
         name="visibility"
         value={props.value}
         defaultChecked={props.defaultChecked}
-        className="mt-1"
+        className="mt-1 accent-primary"
       />
       <span>
         <span className="block text-sm font-medium">{props.title}</span>

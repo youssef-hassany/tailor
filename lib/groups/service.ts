@@ -1,5 +1,5 @@
-import { and, count, eq, isNotNull, isNull, sql } from "drizzle-orm";
-import { groupInvites, groupMemberships, groups } from "@/db/schema";
+import { and, count, eq, inArray, isNotNull, isNull, not, sql } from "drizzle-orm";
+import { groupInvites, groupMemberships, groups, tasks } from "@/db/schema";
 import { db } from "@/lib/db";
 import {
   hashInviteToken,
@@ -127,13 +127,23 @@ export async function updateGroup(userId: string, groupId: string, input: Update
         name: input.name,
         description: input.description,
         isPrivate: input.isPrivate,
+        membersCanCreateTasks: input.membersCanCreateTasks,
       })
       .where(eq(groups.id, groupId));
   });
 }
 
-/** D17: owner only, and the typed name must match exactly. */
-export async function deleteGroup(userId: string, groupId: string, confirmName: string) {
+/**
+ * D17: owner only, and the typed name must match exactly.
+ * D26: `onlyIfSoleMember` is set when the last member "leaves" by deleting;
+ * it refuses if someone else has joined since the page was loaded.
+ */
+export async function deleteGroup(
+  userId: string,
+  groupId: string,
+  confirmName: string,
+  { onlyIfSoleMember = false } = {},
+) {
   await db.transaction(async (tx) => {
     const group = await lockGroup(tx, groupId);
     const actor = await requireActor(tx, groupId, userId);
@@ -142,6 +152,16 @@ export async function deleteGroup(userId: string, groupId: string, confirmName: 
     }
     if (confirmName.trim() !== group.name) {
       throw new GroupError("The name you typed doesn't match the group's name.");
+    }
+    if (onlyIfSoleMember) {
+      // Joining also locks the group row, so this count can't change under us.
+      const [{ n }] = await tx
+        .select({ n: count() })
+        .from(groupMemberships)
+        .where(and(eq(groupMemberships.groupId, groupId), isNull(groupMemberships.leftAt)));
+      if (n > 1) {
+        throw new GroupError("Someone else has joined this group. Reload the page to see them.");
+      }
     }
     await tx.delete(groups).where(eq(groups.id, groupId)); // cascades
   });
@@ -203,8 +223,18 @@ async function deactivate(tx: Tx, groupId: string, memberId: string) {
     .update(groupMemberships)
     .set({ leftAt: sql`now()` })
     .where(and(eq(groupMemberships.groupId, groupId), eq(groupMemberships.userId, memberId)));
-  // D13: from Phase 1 step 4, also unassign this member's tasks here, moving
-  // ASSIGNED tasks back to TODO.
+  // D13/D29: unassign their unfinished tasks and send them back to To do.
+  // Done and Cancelled tasks keep the assignee as work history.
+  await tx
+    .update(tasks)
+    .set({ assignedTo: null, status: "TODO" })
+    .where(
+      and(
+        eq(tasks.groupId, groupId),
+        eq(tasks.assignedTo, memberId),
+        not(inArray(tasks.status, ["DONE", "CANCELLED"])),
+      ),
+    );
 }
 
 export async function removeMember(userId: string, groupId: string, targetUserId: string) {

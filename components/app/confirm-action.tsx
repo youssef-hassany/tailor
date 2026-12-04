@@ -12,6 +12,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { FormAction } from "@/lib/action-state";
@@ -22,7 +23,9 @@ type Props = {
   fields: Record<string, string>;
   triggerLabel: React.ReactNode;
   triggerVariant?: "default" | "outline" | "ghost" | "destructive";
-  triggerSize?: "default" | "sm";
+  triggerSize?: "default" | "sm" | "icon-sm";
+  /** Accessible name and tooltip, for icon-only triggers. */
+  triggerTitle?: string;
   title: string;
   description: React.ReactNode;
   confirmLabel: string;
@@ -38,6 +41,7 @@ export function ConfirmAction({
   triggerLabel,
   triggerVariant = "outline",
   triggerSize = "sm",
+  triggerTitle,
   title,
   description,
   confirmLabel,
@@ -49,7 +53,16 @@ export function ConfirmAction({
 
   return (
     <AlertDialog onOpenChange={(open) => !open && setTyped("")}>
-      <AlertDialogTrigger render={<Button variant={triggerVariant} size={triggerSize} />}>
+      <AlertDialogTrigger
+        render={
+          <Button
+            variant={triggerVariant}
+            size={triggerSize}
+            aria-label={triggerTitle}
+            title={triggerTitle}
+          />
+        }
+      >
         {triggerLabel}
       </AlertDialogTrigger>
       <AlertDialogContent>
@@ -86,7 +99,8 @@ export function ConfirmAction({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <Button type="submit" variant="destructive" disabled={!confirmed || pending}>
-              {pending ? "Working..." : confirmLabel}
+              {pending && <Spinner />}
+              {confirmLabel}
             </Button>
           </AlertDialogFooter>
         </form>

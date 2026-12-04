@@ -1,3 +1,4 @@
+import { UserMinus } from "lucide-react";
 import { removeMemberAction } from "@/app/(app)/groups/actions";
 import { ConfirmAction } from "@/components/app/confirm-action";
 import { UserAvatar } from "@/components/app/user-avatar";
@@ -47,55 +48,72 @@ export default async function MembersPage({ params }: PageProps<"/groups/[groupI
             const skills = memberSkills.get(m.userId) ?? [];
 
             return (
-              <li key={m.userId} className="flex flex-wrap items-center gap-3 px-4 py-3">
-                <UserAvatar name={name} imageUrl={m.profileImage} size={36} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">
-                    {name}
-                    {isMe && <span className="font-normal text-muted-foreground"> (you)</span>}
-                  </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    @{m.username} · joined {relativeTime(m.joinedAt)}
-                  </p>
-                  <div className="mt-1.5">
-                    <SkillChips skills={skills} />
+              <li key={m.userId} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+                <div className="flex min-w-0 flex-1 basis-64 items-start gap-3">
+                  <UserAvatar name={name} imageUrl={m.profileImage} size={36} className="mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">
+                      {name}
+                      {isMe && <span className="font-normal text-muted-foreground"> (you)</span>}
+                    </p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      @{m.username} · joined {relativeTime(m.joinedAt)}
+                    </p>
+                    {skills.length > 0 && (
+                      <div className="mt-1.5">
+                        <SkillChips skills={skills} />
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-start gap-3">
-                  {canEditSkills(actor, m.userId) && (
-                    <SkillsEditor
-                      groupId={group.id}
-                      userId={m.userId}
-                      name={name}
-                      isSelf={isMe}
-                      skills={skills}
-                    />
-                  )}
+                {/* Fixed-width slots so the controls line up from row to row. */}
+                <div className="flex w-full flex-wrap items-center gap-2 pl-12 sm:ml-auto sm:w-auto sm:flex-nowrap sm:pl-0">
+                  <div className="flex sm:w-32 sm:justify-end">
+                    {canEditSkills(actor, m.userId) && (
+                      <SkillsEditor
+                        groupId={group.id}
+                        userId={m.userId}
+                        name={name}
+                        isSelf={isMe}
+                        skills={skills}
+                      />
+                    )}
+                  </div>
                   {canManage && (
-                    <ScoreForm groupId={group.id} userId={m.userId} score={m.qualificationScore} label={name} />
+                    <div className="flex sm:w-28 sm:justify-end">
+                      <ScoreForm groupId={group.id} userId={m.userId} score={m.qualificationScore} label={name} />
+                    </div>
                   )}
-                  {roleOptions.length > 1 ? (
-                    <RoleSelect
-                      groupId={group.id}
-                      userId={m.userId}
-                      role={m.role}
-                      options={roleOptions}
-                      label={name}
-                    />
-                  ) : (
-                    <RoleBadge role={m.role} />
-                  )}
-                  {canRemove && (
-                    <ConfirmAction
-                      action={removeMemberAction}
-                      fields={{ groupId: group.id, userId: m.userId }}
-                      triggerLabel="Remove"
-                      triggerVariant="ghost"
-                      title={`Remove ${name}?`}
-                      description="They'll lose access to this group and its tasks, and their assigned tasks will be unassigned. They can rejoin with an invite link."
-                      confirmLabel="Remove"
-                    />
+                  <div className="flex sm:w-32 sm:justify-end">
+                    {roleOptions.length > 1 ? (
+                      <RoleSelect
+                        groupId={group.id}
+                        userId={m.userId}
+                        role={m.role}
+                        options={roleOptions}
+                        label={name}
+                      />
+                    ) : (
+                      <RoleBadge role={m.role} />
+                    )}
+                  </div>
+                  {canManage && (
+                    <div className="ml-auto flex sm:ml-0 sm:w-8 sm:justify-end">
+                      {canRemove && (
+                        <ConfirmAction
+                          action={removeMemberAction}
+                          fields={{ groupId: group.id, userId: m.userId }}
+                          triggerLabel={<UserMinus className="size-4" />}
+                          triggerTitle={`Remove ${name}`}
+                          triggerVariant="ghost"
+                          triggerSize="icon-sm"
+                          title={`Remove ${name}?`}
+                          description="They'll lose access to this group and its tasks, and their assigned tasks will be unassigned. They can rejoin with an invite link."
+                          confirmLabel="Remove"
+                        />
+                      )}
+                    </div>
                   )}
                 </div>
               </li>

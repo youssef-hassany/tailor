@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { signup } from "@/app/(auth)/actions";
@@ -49,6 +50,7 @@ export function SignupForm({ next }: { next?: string }) {
           <p className="text-sm text-destructive">{state.error}</p>
         )}
         <Button type="submit" className="w-full" disabled={pending}>
+          {pending && <Spinner />}
           {pending ? "Creating account..." : "Create account"}
         </Button>
       </form>

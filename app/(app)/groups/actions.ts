@@ -82,7 +82,10 @@ export async function leaveGroupAction(_: ActionState, fd: FormData): Promise<Ac
 
 export async function updateGroupAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const user = await requireUser();
-  const parsed = updateGroupSchema.safeParse(groupFields(fd));
+  const parsed = updateGroupSchema.safeParse({
+    ...groupFields(fd),
+    membersCanCreateTasks: fd.get("membersCanCreateTasks"),
+  });
   if (!parsed.success) return { fieldErrors: z.flattenError(parsed.error).fieldErrors };
   try {
     await updateGroup(user.id, idFrom(fd), parsed.data);
@@ -97,7 +100,9 @@ export async function updateGroupAction(_: ActionState, fd: FormData): Promise<A
 export async function deleteGroupAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const user = await requireUser();
   try {
-    await deleteGroup(user.id, idFrom(fd), str(fd, "confirmText"));
+    await deleteGroup(user.id, idFrom(fd), str(fd, "confirmText"), {
+      onlyIfSoleMember: str(fd, "soleMember") === "1",
+    });
   } catch (e) {
     return failed(e);
   }
